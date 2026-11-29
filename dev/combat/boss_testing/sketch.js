@@ -356,8 +356,12 @@ function draw() {
   }
 
   // The selected card is drawn on top of everything else
+  // with a gold glow if it can be played right now
   if (selectedCard && selectedCard !== draggedCard) {
     selectedCard.update();
+    if (canPlayCard(selectedCard)) {
+      drawCardGlow(selectedCard, [255, 210, 110]);
+    }
     selectedCard.draw();
   }
 
@@ -1426,9 +1430,8 @@ function drawInfoPanel(card) {
 function getCursorMode() {
   if (draggedCard) return "drag";
 
-  for (const card of hand) {
-    if (card.contains(mouseX, mouseY)) return "hover";
-  }
+  // Same hover check the hand uses, so the orb and the card always agree
+  if (selectedCard) return "hover";
 
   if (hoveredArenaCard) {
     return "hover";
