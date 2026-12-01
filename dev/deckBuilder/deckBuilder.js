@@ -8,7 +8,7 @@
  * - Combat and Energy card limits
  * - Achievement requirements
  * - Deck validation
- * - Starter Bear deck
+ * - Class-specific starter decks
  * - Saved decks
  * - Equipped decks
  */
@@ -89,7 +89,7 @@ function countCardCopies(deck, id) {
 function getDeckCategoryCounts(deck) {
   return {
     combat: deck.cards.filter(
-      id => getBearAbility(id) != null
+      id => getCombatCard(id) != null
     ).length,
 
     energy: deck.cards.filter(
@@ -108,8 +108,8 @@ function isDeckCardUnlocked(
 ) {
   if (!card) return false;
 
-  if (getBearAbility(card.id)) {
-    return isBearAbilityUnlocked(
+  if (getCombatCard(card.id)) {
+    return isCombatCardUnlocked(
       card.id,
       achievements
     );
@@ -147,7 +147,11 @@ function canAddCardToDeck(
     };
   }
 
-  const ability = getBearAbility(cardId);
+  if (!getClass(deck.classId)) {
+    return { success: false, message: "Unsupported class." };
+  }
+
+  const ability = getCombatCard(cardId);
   const energy = getEnergyCard(cardId);
 
   if (!ability && !energy) {
@@ -159,7 +163,7 @@ function canAddCardToDeck(
 
   if (
     ability &&
-    deck.classId !== "bear"
+    deck.classId !== getCombatCardClass(cardId)
   ) {
     return {
       success: false,
@@ -185,7 +189,7 @@ function canAddCardToDeck(
 
   // Check the individual card copy limit.
   const limit = ability
-    ? getBearCardCopyLimit(cardId)
+    ? getCombatCardCopyLimit(cardId)
     : energy.maxCopies;
 
   if (
@@ -300,7 +304,7 @@ function addCardToDeck(
   }
 
   const card =
-    getBearAbility(cardId) ||
+    getCombatCard(cardId) ||
     getEnergyCard(cardId);
 
   deck.cards.push(cardId);
@@ -351,7 +355,7 @@ function validateFullDeck(
 
   const errors = [];
 
-  if (deck.classId !== "bear") {
+  if (!getClass(deck.classId)) {
     errors.push("Unsupported class.");
   }
 
@@ -367,7 +371,7 @@ function validateFullDeck(
   }
 
   const combat = deck.cards.filter(
-    id => getBearAbility(id) != null
+    id => getCombatCard(id) != null
   );
 
   const energy = deck.cards.filter(
@@ -436,11 +440,16 @@ function validateFullDeck(
   const counts = {};
 
   for (const id of deck.cards) {
-    const ability = getBearAbility(id);
+    const ability = getCombatCard(id);
     const card =
       ability || getEnergyCard(id);
 
     if (!card) continue;
+
+    if (ability && getCombatCardClass(id) !== deck.classId) {
+      const message = `${card.name} belongs to another class.`;
+      if (!errors.includes(message)) errors.push(message);
+    }
 
     counts[id] =
       (counts[id] || 0) + 1;
@@ -460,7 +469,7 @@ function validateFullDeck(
     }
 
     const limit = ability
-      ? getBearCardCopyLimit(id)
+      ? getCombatCardCopyLimit(id)
       : card.maxCopies;
 
     if (counts[id] > limit) {
@@ -572,6 +581,54 @@ function createStarterBearDeck() {
 }
 
 // =====================================================
+// CLASS-SPECIFIC STARTER DECKS
+// =====================================================
+
+function createStarterDeck(classId = "bear") {
+  if (classId === "bear") return createStarterBearDeck();
+
+  const characterClass = getClass(classId);
+  if (!characterClass) throw new Error("Unsupported class.");
+
+  const deck = createEmptyDeck(classId, `${characterClass.name} Starter`);
+  const combat = getUnlockedCombatCards(classId, []);
+  const energy = {
+    basicEnergy: 5,
+    doubleEnergy: 5,
+    vitalEnergy: 4,
+    recoveryEnergy: 3,
+    fierceEnergy: 2,
+    protectiveEnergy: 1
+  };
+
+  // Distribute 20 Combat cards across default-unlocked abilities.
+  while (deck.cards.length < 20) {
+    let added = false;
+    for (const card of combat) {
+      if (deck.cards.length >= 20) break;
+      if (countCardCopies(deck, card.id) < getCombatCardCopyLimit(card.id)) {
+        deck.cards.push(card.id);
+        added = true;
+      }
+    }
+    if (!added) throw new Error("Not enough unlocked Combat cards.");
+  }
+
+  // Add the same 20 universal Energy cards as the Bear starter.
+  for (const [id, copies] of Object.entries(energy)) {
+    for (let i = 0; i < copies; i++) deck.cards.push(id);
+  }
+
+  const validation = validateFullDeck(deck);
+  if (!validation.valid) throw new Error(validation.errors.join(" "));
+  return deck;
+}
+
+function createStarterOwlDeck() { return createStarterDeck("owl"); }
+function createStarterBunnyDeck() { return createStarterDeck("bunny"); }
+function createStarterWolfDeck() { return createStarterDeck("wolf"); }
+
+// =====================================================
 // LOAD SAVED DECKS
 // =====================================================
 
@@ -630,7 +687,8 @@ function persistSavedDecks(decks) {
 
 function saveDeckToLibrary(
   deck,
-  achievements = []
+  achievements = [],
+  allowMissingClassStarter = false
 ) {
   const validation =
     validateFullDeck(
@@ -657,7 +715,8 @@ function saveDeckToLibrary(
   if (
     index < 0 &&
     decks.length >=
-    DECK_BUILDER_RULES.maxSavedDecks
+    DECK_BUILDER_RULES.maxSavedDecks &&
+    !(allowMissingClassStarter && !decks.some(saved => (saved.classId || "bear") === deck.classId))
   ) {
     return {
       success: false,
@@ -752,28 +811,27 @@ function renameSavedDeck(
 // EQUIPPED DECK
 // =====================================================
 
-function getEquippedDeckId() {
+function getEquippedDeckMap() {
+  const raw = localStorage.getItem(getEquippedDeckStorageKey());
+  if (!raw) return {};
   try {
-    const id =
-      localStorage.getItem(
-        getEquippedDeckStorageKey()
-      );
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) return parsed;
+  } catch (_) { /* Legacy storage was a plain deck ID. */ }
+  const legacy = loadSavedDecks().find(deck => deck.id === raw);
+  return legacy ? { [legacy.classId || "bear"]: legacy.id } : {};
+}
 
-    const decks =
-      loadSavedDecks();
+function loadClassSavedDecks(classId = getSelectedClassId()) {
+  return loadSavedDecks().filter(deck => (deck.classId || "bear") === classId);
+}
 
-    return decks.some(
-      deck => deck.id === id
-    )
-      ? id
-      : null;
-
+function getEquippedDeckId(classId = getSelectedClassId()) {
+  try {
+    const id = getEquippedDeckMap()[classId];
+    return loadClassSavedDecks(classId).some(deck => deck.id === id) ? id : null;
   } catch (error) {
-    console.error(
-      "Could not load equipped deck:",
-      error
-    );
-
+    console.error("Could not load equipped deck:", error);
     return null;
   }
 }
@@ -815,10 +873,9 @@ function equipSavedDeck(
   }
 
   try {
-    localStorage.setItem(
-      getEquippedDeckStorageKey(),
-      deckId
-    );
+    const equipped = getEquippedDeckMap();
+    equipped[deck.classId || "bear"] = deckId;
+    localStorage.setItem(getEquippedDeckStorageKey(), JSON.stringify(equipped));
 
     return {
       success: true,
@@ -844,9 +901,9 @@ function equipSavedDeck(
 // GET EQUIPPED DECK
 // =====================================================
 
-function getEquippedDeck() {
+function getEquippedDeck(classId = getSelectedClassId()) {
   const id =
-    getEquippedDeckId();
+    getEquippedDeckId(classId);
 
   return id
     ? loadSavedDecks().find(

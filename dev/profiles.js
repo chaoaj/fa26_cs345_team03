@@ -14,6 +14,7 @@
 
 const PROFILE_STORAGE_KEY = "whimsy_woe_profiles_v1";
 const MAX_PROFILES = 3;
+const PROFILE_CLASS_IDS = ["bear", "bunny", "owl", "wolf"];
 
 let profiles = [];
 let selectedProfile = null;
@@ -66,6 +67,21 @@ function saveProfiles() {
 // CREATE PROFILE DATA
 // =====================================================
 
+function getSelectedClassId() {
+  return PROFILE_CLASS_IDS.includes(selectedProfile?.selectedClassId)
+    ? selectedProfile.selectedClassId : "bear";
+}
+
+function setSelectedClassId(classId) {
+  if (!selectedProfile || !PROFILE_CLASS_IDS.includes(classId)) return false;
+  const previous = selectedProfile.selectedClassId;
+  selectedProfile.selectedClassId = classId;
+  if (saveProfiles()) return true;
+  if (previous === undefined) delete selectedProfile.selectedClassId;
+  else selectedProfile.selectedClassId = previous;
+  return false;
+}
+
 function createProfile(slot, name) {
   if (
     slot < 0 ||
@@ -79,7 +95,8 @@ function createProfile(slot, name) {
     id: Date.now().toString(),
     name: name,
     exp: 0,
-    unlockedClasses: ["mage"],
+    selectedClassId: "bear",
+    unlockedClasses: [...PROFILE_CLASS_IDS],
     achievements: [],
     classes: {},
     paths: {},
@@ -170,6 +187,11 @@ function enterProfileMainMenu(profile) {
 
   // Set the active profile.
   selectedProfile = profile;
+  if (!PROFILE_CLASS_IDS.includes(profile.selectedClassId)) {
+    profile.selectedClassId = "bear";
+  }
+  profile.unlockedClasses = [...PROFILE_CLASS_IDS];
+  saveProfiles();
 
   // Close profile selection windows.
   creatingProfile = false;

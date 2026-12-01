@@ -188,6 +188,13 @@ function mmDraw() {
     height
   );
 
+
+  // ---------------------------------------------
+  // CLASS BANNERS
+  // ---------------------------------------------
+
+  cbDraw();
+
   // ---------------------------------------------
   // MAIN TITLE
   // ---------------------------------------------
@@ -290,8 +297,9 @@ function mmDraw() {
 
   pop();
 
-  // Normal cursor for main menu.
-  cursor(ARROW);
+  // Class-specific magical butterfly cursor.
+  drawCursorParticles();
+  drawMagicCursor();
 }
 
 // =====================================================

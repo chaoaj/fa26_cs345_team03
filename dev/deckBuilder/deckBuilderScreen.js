@@ -95,6 +95,8 @@ let dbAmbientParticles = [];
 
 let dbNamingModalOpen = false;
 let dbNewDeckName = "";
+let dbActiveClassId = null;
+let dbActiveProfileId = null;
 let dbNamingError = "";
 let dbNamingDefaultSelected = false;
 
@@ -220,14 +222,7 @@ function dbButton(
 // =====================================================
 
 function dbGetCombatCards() {
-  if (
-    typeof BEAR_CLASS !== "undefined" &&
-    Array.isArray(BEAR_CLASS.abilities)
-  ) {
-    return BEAR_CLASS.abilities;
-  }
-
-  return [];
+  return getClassAbilities(dbDeck?.classId || "bear");
 }
 
 function dbGetEnergyCards() {
@@ -278,7 +273,7 @@ function dbCollectionCards() {
 
 function dbGetCard(cardId) {
   return (
-    getBearAbility(cardId) ||
+    getCombatCard(cardId) ||
     getEnergyCard(cardId)
   );
 }
@@ -723,7 +718,7 @@ function dbPreload() {
     }
   );
 
-  for (const card of dbGetCombatCards()) {
+  for (const card of getClassAbilities("bear")) {
     dbLoadCardImage(card);
   }
 
@@ -737,7 +732,7 @@ function dbLoadCardImage(card) {
     return;
   }
 
-  if (dbImages[card.id]) return;
+  if (Object.prototype.hasOwnProperty.call(dbImages, card.id)) return;
 
   dbImages[card.id] = loadImage(
     card.image,
@@ -755,6 +750,8 @@ function dbLoadCardImage(card) {
 
 function dbSetup() {
 
+  dbActiveClassId = getSelectedClassId();
+  dbActiveProfileId = selectedProfile?.id;
   textFont("Georgia");
 
   // Initialize the deck builder's visual effects.
@@ -770,7 +767,7 @@ function dbSetup() {
   dbDirty = false;
 
   // Load decks belonging to the selected profile.
-  dbSavedDecks = loadSavedDecks();
+  dbSavedDecks = loadClassSavedDecks();
 
   // ================================================
   // EXISTING PROFILE DECKS
@@ -779,7 +776,7 @@ function dbSetup() {
   if (dbSavedDecks.length > 0) {
 
     // Load the first saved deck.
-    dbDeck = dbClone(dbSavedDecks[0]);
+    dbDeck = dbClone(dbSavedDecks.find(deck => deck.id === getEquippedDeckId()) || dbSavedDecks[0]);
 
     // Nothing has been edited yet.
     dbDirty = false;
@@ -790,25 +787,26 @@ function dbSetup() {
     // NEW PROFILE: CREATE STARTER DECK
     // ================================================
 
-    dbDeck = createStarterBearDeck();
+    dbDeck = createStarterDeck(dbActiveClassId);
 
     // Automatically save the starter deck
     // to the selected profile's storage.
     const result = saveDeckToLibrary(
       dbDeck,
-      DB_TEST_ACHIEVEMENTS
+      DB_TEST_ACHIEVEMENTS,
+      true
     );
 
     if (result.success) {
 
       // Refresh the saved deck collection.
-      dbSavedDecks = loadSavedDecks();
+      dbSavedDecks = loadClassSavedDecks();
 
       // The starter deck is already saved.
       dbDirty = false;
 
       dbSetMessage(
-        "Forest Guardian starter deck created and saved!"
+        "Starter deck created and saved!"
       );
 
     } else {
@@ -843,6 +841,7 @@ function dbSetup() {
 
   // Reset any temporary interface state.
   dbListScroll = 0;
+  dbSavedScroll = 0;
   dbCollectionScroll = 0;
   dbPageTurn = null;
   dbHoverCard = null;
@@ -878,6 +877,7 @@ function dbEnsureEquippedDeck() {
 // =====================================================
 
 function dbDraw() {
+  if (dbActiveClassId !== getSelectedClassId() || dbActiveProfileId !== selectedProfile?.id) dbSetup();
   noCursor();
 
   dbDrawBackground();
@@ -1051,7 +1051,7 @@ function dbDrawHeader() {
   textSize(12);
 
   text(
-    "BEAR DECK BUILDER",
+    `${(getClass(dbDeck?.classId)?.name || "Bear").toUpperCase()} DECK BUILDER`,
     DB_WIDTH / 2,
     61
   );
@@ -1102,7 +1102,7 @@ function dbDrawSavedDecks() {
     p.y + 43,
     p.w - 20,
     31,
-    dbSavedDecks.length <
+    loadSavedDecks().length <
       DECK_BUILDER_RULES.maxSavedDecks
   );
 
@@ -1170,10 +1170,10 @@ function dbDrawSavedDecks() {
     );
 
     const prefix =
-      equipped ? "★ " : "";
+      (equipped ? "★ " : "") + (getClass(deck.classId)?.name || "?") + ": ";
 
     const maxName =
-      viewing ? 13 : 18;
+      viewing ? 8 : 12;
 
     const shortName =
       deck.name.length > maxName
@@ -1305,6 +1305,7 @@ function dbCollectionPosition(index) {
 }
 
 function dbDrawCollection() {
+  for (const card of dbGetCombatCards()) dbLoadCardImage(card);
   const p = DB_LAYOUT.collection;
 
   dbPanel(
@@ -1402,10 +1403,10 @@ function dbIsCardLocked(card) {
   if (!card) return true;
 
   const ability =
-    getBearAbility(card.id);
+    getCombatCard(card.id);
 
   if (ability) {
-    return !isBearAbilityUnlocked(
+    return !isCombatCardUnlocked(
       card.id,
       DB_TEST_ACHIEVEMENTS
     );
@@ -2046,7 +2047,7 @@ function dbDrawCardPreview() {
 
   text(
     locked
-      ? "UNKNOWN ENERGY"
+      ? (getEnergyCard(card.id) ? "UNKNOWN ENERGY" : "UNKNOWN COMBAT")
       : card.name,
     x + 8,
     y + h + 9,
@@ -2090,7 +2091,7 @@ function dbDeckEntries() {
     of Object.entries(counts)
   ) {
     const ability =
-      getBearAbility(id);
+      getCombatCard(id);
 
     const energyCard =
       getEnergyCard(id);
@@ -2443,7 +2444,7 @@ function dbDrawFooter() {
 
 function dbOpenNamingModal() {
   dbNamingModalOpen = true;
-  dbNewDeckName = "New Bear Deck";
+  dbNewDeckName = `New ${getClass(getSelectedClassId()).name} Deck`;
   dbNamingDefaultSelected = true;
   dbNamingError = "";
 
@@ -2472,15 +2473,15 @@ function dbConfirmNewDeck() {
   }
 
   if (
-    dbSavedDecks.length >=
+    loadSavedDecks().length >=
     DECK_BUILDER_RULES.maxSavedDecks
   ) {
     dbNamingError = "Maximum 10 saved decks.";
     return false;
   }
 
-  // Create the new starter deck.
-  dbDeck = createStarterBearDeck();
+  // Create the new starter deck for the chosen class.
+  dbDeck = createStarterDeck(getSelectedClassId());
   dbDeck.name = name;
 
   // New deck must be saved by the player.
@@ -2503,9 +2504,9 @@ function dbDrawNamingModal() {
   if (!dbNamingModalOpen) return;
 
   const x = 260;
-  const y = 180;
+  const y = 150;
   const w = 480;
-  const h = 290;
+  const h = 350;
 
   push();
 
@@ -2541,17 +2542,21 @@ function dbDrawNamingModal() {
   textSize(15);
 
   text(
-    "Every adventure begins with a name.",
+    "Name a deck for your active class.",
     x + w / 2,
     y + 84
   );
+
+  fill("#f2d598");
+  textSize(20);
+  text(getClass(getSelectedClassId()).name, x + w / 2, y + 130);
 
   // Input field.
   stroke("#a782d0");
   strokeWeight(1.5);
   fill("#140f20");
 
-  rect(x + 45, y + 115, w - 90, 50, 8);
+  rect(x + 45, y + 170, w - 90, 50, 8);
 
   noStroke();
   fill("#ffe6a6");
@@ -2561,7 +2566,7 @@ function dbDrawNamingModal() {
   text(
     dbNewDeckName + (frameCount % 60 < 30 ? "|" : ""),
     x + 60,
-    y + 140,
+    y + 195,
     w - 120
   );
 
@@ -2573,7 +2578,7 @@ function dbDrawNamingModal() {
   text(
     `${dbNewDeckName.length}/28`,
     x + w - 48,
-    y + 179
+    y + 234
   );
 
   // Validation message.
@@ -2585,7 +2590,7 @@ function dbDrawNamingModal() {
     text(
       dbNamingError,
       x + w / 2,
-      y + 201
+      y + 256
     );
   }
 
@@ -2593,7 +2598,7 @@ function dbDrawNamingModal() {
   dbButton(
     "CANCEL",
     x + 45,
-    y + 222,
+    y + 277,
     175,
     43
   );
@@ -2601,7 +2606,7 @@ function dbDrawNamingModal() {
   dbButton(
     "CREATE DECK",
     x + 260,
-    y + 222,
+    y + 277,
     175,
     43
   );
@@ -2613,14 +2618,14 @@ function dbHandleNamingModalClick() {
   if (!dbNamingModalOpen) return false;
 
   const x = 260;
-  const y = 180;
+  const y = 150;
 
-  if (dbHit(x + 45, y + 222, 175, 43)) {
+  if (dbHit(x + 45, y + 277, 175, 43)) {
     dbCloseNamingModal();
     return false;
   }
 
-  if (dbHit(x + 260, y + 222, 175, 43)) {
+  if (dbHit(x + 260, y + 277, 175, 43)) {
     return dbConfirmNewDeck();
   }
 
@@ -2714,7 +2719,7 @@ function dbLoadSavedDeck(deck) {
 function dbNewDeck() {
 
   if (
-    dbSavedDecks.length >=
+    loadSavedDecks().length >=
     DECK_BUILDER_RULES.maxSavedDecks
   ) {
     dbSetMessage("Maximum 10 saved decks.", true);
@@ -2877,7 +2882,7 @@ function dbSaveCurrentDeck() {
 
   if (result.success) {
     dbSavedDecks =
-      loadSavedDecks();
+      loadClassSavedDecks();
 
     dbDirty = false;
 
@@ -2965,7 +2970,7 @@ function dbConfirmDeleteDeck() {
   }
 
   dbSavedDecks =
-    loadSavedDecks();
+    loadClassSavedDecks();
 
   dbEquippedDeckId =
     getEquippedDeckId();
@@ -2976,10 +2981,10 @@ function dbConfirmDeleteDeck() {
 
     dbDirty = false;
   } else {
-    dbDeck =
-      createStarterBearDeck();
-
-    dbDirty = true;
+    dbDeck = createStarterDeck(getSelectedClassId());
+    const result = saveDeckToLibrary(dbDeck, DB_TEST_ACHIEVEMENTS, true);
+    dbSavedDecks = loadClassSavedDecks();
+    dbDirty = !result.success;
   }
 
   dbEnsureEquippedDeck();
@@ -3168,7 +3173,8 @@ function dbFinishLeaving() {
   dbPageTurn = null;
 
   gameState = "mainMenu";
-  cursor(ARROW);
+  drawCursorParticles();
+  drawMagicCursor();
 
   return false;
 }
@@ -3457,7 +3463,7 @@ function dbMousePressed() {
     )
   ) {
     if (
-      dbSavedDecks.length <
+      loadSavedDecks().length <
       DECK_BUILDER_RULES.maxSavedDecks
     ) {
       dbNewDeck();
@@ -3746,7 +3752,7 @@ function dbMouseWheel(event) {
       : -1;
 
 
-  if (dbNamingModelOpen) {
+  if (dbNamingModalOpen || dbRenameModalOpen || dbDeleteModalOpen) {
     return false;
   }
   
