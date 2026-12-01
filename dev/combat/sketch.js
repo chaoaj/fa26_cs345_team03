@@ -59,6 +59,10 @@ let aimingCard = null;                      // arena card currently pulling the 
 let energy = 0;
 let energyLayer;
 
+let classInfo = null;
+let player = null;
+let activeClassId = null;
+
 function setup() {
   createCanvas(CANVAS_W, CANVAS_H);
   noCursor();
@@ -87,8 +91,21 @@ function setup() {
   startBattle();
 }
 
+function getActiveClassId() {
+  if (typeof getSelectedClassId === "function") {
+    return getSelectedClassId();
+  }
+
+  return "bear";
+}
+
 // Set everything up for a fresh battle (also used by Restart Battle)
 function startBattle() {
+
+  activeClassId = getActiveClassId();
+  classInfo = getClass(activeClassId);
+  player = classInfo ? createCharacter(activeClassId) : null;
+
   enemy = new Card("Enemy", width / 2, ENEMY_Y, color(38, 18, 52), BOARD_W, BOARD_H);
   enemy.side = "enemy";
   enemy.isShadow = true; // dark body with glowing eyes
@@ -116,33 +133,58 @@ function startBattle() {
   selectedCard = null;
   draggedCard = null;
   busy = false;
-  gameOverMessage = null;
+  gameOverMessage = classInfo ? null : "This class isn't available yet.";
   currentTurn = null;
 
 }
 
-function makeCard (name, type) {
+function makeCard (name, type, data) {
   const c = type === "energy" ? color(60, 120, 150) : color(172, 108, 60);
   const card = new Card(name, 0, 0, c, HAND_W, HAND_H);
   card.side = "player";
   card.type = type;
   card.showBar = false;
+  card.data = data;
   
   return card;
 }
 
+function getBattleDeck() {
+  try {
+    const equipped = getEquippedDeck();
+    if (equipped && equipped.classId === activeClassId) {
+      return equipped;
+    }
+  } catch (err) {
+    // No profile selected (like on this test page), so no equipped deck.
+  }
+
+  return createStarterDeck(activeClassId);
+}
+
 function buildDeck() {
   deck = [];
-  const names = ["Brawler", "Trickster", "Guardian", "Mystic", "Ranger", "Herbalist", 
-    "Bard", "Brawler", "Trickster", "Guardian"];
+  
+  if (!classInfo) return;
 
-    for (const name of names) {
-      deck.push(makeCard(name, "combat"));
+  const battleDeck = getBattleDeck();
+
+  for (const id of battleDeck.cards) {
+    const ability = classInfo.abilities.find(a => a.id === id);
+    if (ability) {
+      deck.push(makeCard(ability.name, "combat", ability));
+      continue;
     }
-    for (let i = 0; i < 10; i++) {
-      deck.push(makeCard("Energy", "energy"));
+
+    const energyCard = getEnergyCard(id);
+    if (energyCard) {
+      deck.push(makeCard(energyCard.name, "energy", energyCard));
+      continue;
     }
-    shuffle(deck, true);
+
+    console.warn("Unknown card in deck:", id);
+  }
+  shuffle(deck, true);
 }
 
 function drawCard() {
