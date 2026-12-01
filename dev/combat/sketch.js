@@ -56,7 +56,6 @@ let dragStartY = 0;
 let hoveredArenaCard = null;                // arena card under the mouse that can attack
 let aimingCard = null;                      // arena card currently pulling the attack arrow
 
-let energy = 0;
 let energyLayer;
 
 let classInfo = null;
@@ -117,7 +116,6 @@ function startBattle() {
   board = [];
   hand = [];
   effects = [];
-  energy = 0;
 
 
   // The piles sit in the bottom corners, on either side of the hand
@@ -262,6 +260,7 @@ function draw() {
 
   playerSanity.update();
   playerSanity.draw();
+  drawArmor();
 
 
   // Hand cards (the selected and dragged ones are drawn later, on top)
@@ -343,14 +342,56 @@ function canPlayCard(card) {
   }
 
   if (card.type === "energy") {
-    return energy < MAX_ENERGY;
+    return player.energy < MAX_ENERGY;
   }
   return board.length < MAX_BOARD;
 }
 
+function getCardCost(card) {
+  return card.data.energyCost ?? 1;
+}
+
 // Any arena card can attack on player's turn while nothing is animating
 function canAim(card) {
-  return currentTurn === "player" && board.includes(card) && energy > 0 && !busy && !gameOverMessage;
+  return currentTurn === "player" && board.includes(card) && player.energy >= getCardCost(card) && !busy && !gameOverMessage;
+}
+
+function syncPlayerBar() {
+  if (player) {
+    playerSanity.sanity = player.sanity;
+  }
+}
+
+function hitPlayer(amount) {
+  amount = amount * (enemy.nextAttackMultiplier ?? 1) - (enemy.nextAttackReduction ?? 0);
+  enemy.nextAttackMultiplier = 1;
+  enemy.nextAttackReduction = 0;
+
+  dealBearDamage(player, Math.max(0, amount));
+  playerSanity.hitTimer = FLASH_FRAMES;
+  syncPlayerBar();
+}
+
+function useCardAbility(card) {
+  const ability = getCombatAbilityFunction(activeClassId, card.data.id);
+
+  if (!ability) {
+    console.warn("No ability found for card:", card.data.id);
+    enemy.takeDamage(ATTACK_DAMAGE);
+    return;
+  }
+
+  const sanityBefore = enemy.sanity;
+  const playerSanityBefore = player.sanity;
+  ability(player, enemy);
+
+  if (enemy.sanity < sanityBefore) {
+    enemy.hitTimer = FLASH_FRAMES;
+  }
+  if (player.sanity > playerSanityBefore) {
+    playerSanity.healTimer = FLASH_FRAMES; // Honey Feast etc.
+  }
+  syncPlayerBar();
 }
 
 // Fires an orb at the target, damage lands on the impact, then the turn passes
@@ -358,25 +399,40 @@ function performAttack(actor) {
   const target = actor.side === "player" ? enemy : playerSanity;
 
   if (actor.side === "player") {
-    energy--;
+    const cost = getCardCost(actor);
 
-    const target = getNextEnergyTarget();
-    effects.push(new CrystalShatter(target.x, target.y));
+    for (let i = 0; i < cost; i++) {
+      player.energy--;
+      const spot = getNextEnergyTarget();
+      effects.push(new CrystalShatter(spot.x, spot.y));
+    }
   }
   busy = true;
 
   effects.push(new AttackProjectile(actor, target, () => {
-    const damage = Math.min(ATTACK_DAMAGE, target.sanity);
+    const sanityBefore = target.sanity;
 
-    target.takeDamage(ATTACK_DAMAGE);
+    if (actor.side === "player") {
+      useCardAbility(actor);
+    } else {
+      hitPlayer(ATTACK_DAMAGE);
+    }
 
-    effects.push(new FloatingText(
-      "-" + damage,
-      target.x,
-      target.y,
-      [255, 70, 70],
-      30
-    ));
+    const damage = sanityBefore - target.sanity;
+
+    if (damage > 0) {
+      effects.push(new FloatingText(
+        "-" + damage,
+        target.x,
+        target.y,
+        [255, 70, 70],
+        30
+      )); 
+    } else if (actor.side === "player") {
+      effects.push(new FloatingText(actor.name, actor.x, actor.y, [ 255, 210, 110], 22));
+    } else {
+      effects.push(new FloatingText("Blocked!", target.x, target.y, [180, 200, 255], 26));
+    }
     
     if (actor.side === "player") {
       effects.push(new CardShatter(
@@ -398,7 +454,9 @@ function performAttack(actor) {
 function healPlayer() {
   busy = true;
   effects.push(new HealBurst(playerSanity, () => {
-    playerSanity.heal(HEAL_AMOUNT);
+    healBear(player, HEAL_AMOUNT);
+    playerSanity.healTimer = FLASH_FRAMES;
+    syncPlayerBar();
     endTurn();
   }));
 }
@@ -430,7 +488,7 @@ function enemyHeal() {
 function endTurn() {
   if (enemy.sanity <= 0) {
     gameOverMessage = "Enemy went insane! You win.";
-  } else if (playerSanity.sanity <= 0) {
+  } else if (player.sanity <= 0) {
     gameOverMessage = "You lost your mind... Returning to checkpoint.";
   }
 
@@ -488,9 +546,9 @@ function mousePressed() {
 
   // Pressing an arena card starts aiming
   for (const card of board) {
-    if (currentTurn === "player" && !busy && !gameOverMessage && energy === 0 && card.contains(mouseX, mouseY)) {
+    if (currentTurn === "player" && !busy && !gameOverMessage && player.energy < getCardCost(card) && card.contains(mouseX, mouseY)) {
       effects.push(new FloatingText(
-        "You need energy to attack!",
+        "Needs " + getCardCost(card) + " energy!",
         card.x,
         card.y
       ));
@@ -784,6 +842,20 @@ function drawArenaZone() {
   pop();
 }
 
+function drawArmor() {
+  if (!player || player.armor <= 0) return;
+
+  push();
+  fill(CREAM);
+  stroke(INK);
+  strokeWeight(4);
+  textAlign(LEFT, CENTER);
+  textStyle(BOLD);
+  textSize(16);
+  text("Armor " + player.armor, playerSanity.x + playerSanity.w / 2 + 12, SANITY_BAR_Y);
+  pop();
+}
+
 function isOverArena(mx, my) {
   return mx >= arena.x - arena.w / 2 && mx <= arena.x + arena.w / 2 &&
          my >= arena.y - arena.h / 2 && my <= arena.y + arena.h / 2;
@@ -842,6 +914,7 @@ function getCursorMode() {
 }
 
 function drawEnergyMeter() {
+  const currentEnergy = player ? player.energy : 0;
   const x = arena.x + arena.w / 2 + 12;
   const y = 90;
   const g = energyLayer;
@@ -862,7 +935,7 @@ function drawEnergyMeter() {
     g,
     39, 40,
     12, 330,
-    energy,
+    currentEnergy,
     MAX_ENERGY,
     {
       gap: 5,
@@ -873,7 +946,7 @@ function drawEnergyMeter() {
   );
 
   g.fill(CREAM);
-  g.text(`${energy} / ${MAX_ENERGY}`, g.width / 2, 390);
+  g.text(`${currentEnergy} / ${MAX_ENERGY}`, g.width / 2, 390);
 
   image(g,x, y);
 }
@@ -892,7 +965,7 @@ function getNextEnergyTarget() {
     (columnHeight - gap * (MAX_ENERGY - 1)) / MAX_ENERGY;
 
   // Fill from the bottom upward.
-  const slot = MAX_ENERGY - 1 - energy;
+  const slot = MAX_ENERGY - 1 - player.energy;
 
   return {
     x: panelX + columnX + crystalWidth / 2,
@@ -912,7 +985,7 @@ function playEnergyCard(card) {
       target.y,
       [100, 220, 255],
       () => {
-        energy = Math.min(energy + 1, MAX_ENERGY);
+        player.energy = Math.min(player.energy + card.data.energyProvided, MAX_ENERGY);
 
         discard.push(card);
         drawCard();
