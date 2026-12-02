@@ -87,6 +87,7 @@ function setup() {
   restartButton = new Button("Restart Battle", null, "restart", 20, 45);
   restartButton.w = 160;
 
+  setupTutorial();
   startBattle();
 }
 
@@ -101,13 +102,18 @@ function getActiveClassId() {
 // Set everything up for a fresh battle (also used by Restart Battle)
 function startBattle() {
 
-  activeClassId = getActiveClassId();
+  activeClassId = tutorialMode ? "bear" : getActiveClassId();
   classInfo = getClass(activeClassId);
   player = classInfo ? createCharacter(activeClassId) : null;
 
   enemy = new Card("Enemy", width / 2, ENEMY_Y, color(38, 18, 52), BOARD_W, BOARD_H);
   enemy.side = "enemy";
   enemy.isShadow = true; // dark body with glowing eyes
+
+  if (tutorialMode) {
+    enemy.sanity = TUTORIAL_ENEMY_SANITY;
+    enemy.displaySanity = TUTORIAL_ENEMY_SANITY;
+  }
 
   enemyAI = new EnemyAI({healThreshold: ENEMY_HEAL_THRESHOLD});
 
@@ -148,6 +154,10 @@ function makeCard (name, type, data) {
 }
 
 function getBattleDeck() {
+  if (tutorialMode) {
+    // reversed, because cards are drawn from the END of the deck (deck.pop())
+    return { classId: "bear", cards: [...TUTORIAL_DECK].reverse() };
+  }
   try {
     const equipped = getEquippedDeck();
     if (equipped && equipped.classId === activeClassId) {
@@ -182,7 +192,9 @@ function buildDeck() {
 
     console.warn("Unknown card in deck:", id);
   }
-  shuffle(deck, true);
+  if (!tutorialMode) {
+    shuffle(deck, true); // the tutorial keeps its scripted order
+  }
 }
 
 function drawCard() {
@@ -288,7 +300,7 @@ function draw() {
     text(gameOverMessage, 20, 25);
     pop();
 
-    restartButton.draw(true);
+    if (!tutorialMode) restartButton.draw(true);
   }
 
   if (aimingCard) {
@@ -317,6 +329,8 @@ function draw() {
     draggedCard.update();
     draggedCard.draw();
   }
+
+  drawTutorial();
 
   if (!aimingCard) {
     drawGameCursor(getCursorMode());
@@ -444,6 +458,8 @@ function performAttack(actor) {
 
       discardCard(actor);
       drawCard();
+      tutorialEvent("attack");
+      tutorialEvent("use:" + actor.data.id);
     }
 
     endTurn();
@@ -486,8 +502,11 @@ function enemyHeal() {
 
 // Checks for a winner, then passes the turn to the other side
 function endTurn() {
+  const enemyJustActed = currentTurn === "enemy";
+
   if (enemy.sanity <= 0) {
     gameOverMessage = "Enemy went insane! You win.";
+    tutorialEvent("win");
   } else if (player.sanity <= 0) {
     gameOverMessage = "You lost your mind... Returning to checkpoint.";
   }
@@ -498,6 +517,10 @@ function endTurn() {
     currentTurn = "player";
   }
   busy = false;
+
+  if (enemyJustActed) {
+    tutorialEvent("enemyTurnDone");
+  }
 
   // The enemy acts on its own...
   if (currentTurn === "enemy" && !gameOverMessage) {
@@ -528,7 +551,8 @@ function drawTurnText() {
 // ---------- Mouse ----------
 
 function mousePressed() {
-  if (gameOverMessage && restartButton.contains(mouseX, mouseY)) {
+  if (tutorialMousePressed()) return;
+  if (gameOverMessage && !tutorialMode && restartButton.contains(mouseX, mouseY)) {
     startBattle();
     return;
   }
@@ -675,6 +699,7 @@ function playCard(card) {
     card.targetW = BOARD_W;
     card.targetH = BOARD_H;
     layoutBoard();
+    tutorialEvent("playCombat");
   }
 
   layoutHand();
@@ -908,7 +933,7 @@ function getCursorMode() {
     if (b.contains(mouseX, mouseY) && canUseButtons()) return "hover";
   }
 
-  if (gameOverMessage && restartButton.contains(mouseX, mouseY)) return "hover";
+  if (gameOverMessage && !tutorialMode && restartButton.contains(mouseX, mouseY)) return "hover";
 
   return "normal";
 }
@@ -986,6 +1011,7 @@ function playEnergyCard(card) {
       [100, 220, 255],
       () => {
         player.energy = Math.min(player.energy + card.data.energyProvided, MAX_ENERGY);
+        tutorialEvent("playEnergy");
 
         discard.push(card);
         drawCard();
