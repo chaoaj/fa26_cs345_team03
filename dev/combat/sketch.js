@@ -95,7 +95,11 @@ function setup() {
   restartButton.w = 160;
 
   setupTutorial();
-  startBattle();
+  if (wantsTutorial()) {
+    startTutorial();
+  } else {
+    startBattle();
+  }
 }
 
 function getActiveClassId() {
@@ -382,6 +386,9 @@ function canPlayCard(card) {
 }
 
 function getCardCost(card) {
+  if (activeClassId === "bunny" && card.type === "combat") {
+    return bunnyCost(player, card.data);
+  }
   return card.data.energyCost ?? 1;
 }
 
@@ -406,6 +413,18 @@ function hitPlayer(amount) {
   syncPlayerBar();
 }
 
+function getBunnyContext(card) {
+  const combo = player.combo ?? 0;
+  let overcharge = 0;
+
+  if (card.data.overcharge && getCardCost(card) === 0) {
+    overcharge = player.energy;
+    player.energy = 0;
+  }
+
+  return {combo, overcharge};
+}
+
 function useCardAbility(card) {
   const ability = getCombatAbilityFunction(activeClassId, card.data.id);
 
@@ -417,7 +436,12 @@ function useCardAbility(card) {
 
   const sanityBefore = enemy.sanity;
   const playerSanityBefore = player.sanity;
-  ability(player, enemy);
+  if (activeClassId === "bunny") {
+    ability(player, enemy, getBunnyContext(card));
+    player.combo = (player.combo ?? 0) + 1;
+  } else {
+    ability(player, enemy);
+  }
 
   if (enemy.sanity < sanityBefore) {
     enemy.hitTimer = FLASH_FRAMES;
@@ -520,9 +544,53 @@ function enemyHeal() {
   }));
 }
 
+function tickBleed(target) {
+  const stacks = target.bleed ?? 0;
+  if (stacks <= 0) {
+    return;
+  }
+
+  dealBearDamage(target, stacks);
+  target.bleed = stacks - 1;
+}
+
+// End of a round (after the enemy acts): status effects deal damage,
+// then round-based class effects reset
+function endRound() {
+  const enemyBefore = enemy.sanity;
+  const playerBefore = player.sanity;
+
+  // The enemy takes its status damage first, then the player
+  tickBleed(enemy);
+  tickBleed(player);
+
+  if (activeClassId === "bunny") {
+    bunnyEndRound(player, enemy); // poison damage (or removal), combo resets
+  }
+  if (activeClassId === "wolf") {
+    wolfEndRound(player); // packmate chance resets
+  }
+
+  showStatusDamage(enemy, enemyBefore - enemy.sanity);
+  showStatusDamage(playerSanity, playerBefore - player.sanity);
+  syncPlayerBar();
+}
+
+// Green damage number + flash for damage from status effects
+function showStatusDamage(target, amount) {
+  if (amount <= 0) return;
+
+  effects.push(new FloatingText("-" + amount, target.x + 60, target.y, [150, 230, 90], 26));
+  target.hitTimer = FLASH_FRAMES;
+}
+
 // Checks for a winner, then passes the turn to the other side
 function endTurn() {
   const enemyJustActed = currentTurn === "enemy";
+
+  if (enemyJustActed) {
+    endRound();
+  }
 
   if (enemy.sanity <= 0) {
     gameOverMessage = "Enemy went insane! You win.";
@@ -1023,6 +1091,60 @@ function getNextEnergyTarget() {
   };
 }
 
+// Applies an energy card's special effect (from energyCards.js).
+// Effects that need turn phases (cost reduction, carrying energy) come later.
+function applyEnergyEffect(effect) {
+  if (!effect) return; // Basic and Double Energy have no effect
+
+  switch (effect.type) {
+    case "restoreSanity":
+      healBear(player, effect.amount);
+      playerSanity.healTimer = FLASH_FRAMES;
+      break;
+
+    case "gainArmor":
+      gainBearArmor(player, effect.amount);
+      break;
+
+    case "conditionalArmor":
+      // e.g. Sturdy Energy: armor only if sanity is below 50%
+      if (player.sanity < player.maxSanity * effect.condition.value / 100) {
+        gainBearArmor(player, effect.amount);
+      }
+      break;
+
+    case "nextAttackDamage":
+      player.nextAttackBonus = (player.nextAttackBonus ?? 0) + effect.amount;
+      break;
+
+    case "reduceNextEnemyAttack":
+      enemy.nextAttackReduction = (enemy.nextAttackReduction ?? 0) + effect.amount;
+      break;
+
+    case "applyPoison":
+      bunnyPoison(enemy, effect.amount);
+      break;
+
+    case "nextPackmateDamage":
+      player.packmateDamage = (player.packmateDamage ?? 0) + effect.amount;
+      break;
+
+    case "nextAttackPackmateChance":
+      wolfGain(player, effect.chance * 100); // 0.25 → 25% chance
+      break;
+
+    case "additionalPackmate":
+    case "guaranteedPackmate":
+      wolfGain(player, effect.amount * 100); // 100% = one guaranteed packmate
+      break;
+
+    default:
+      console.warn("Energy effect not supported yet:", effect.type);
+  }
+
+  syncPlayerBar();
+}
+
 function playEnergyCard(card) {
   const target = getNextEnergyTarget();
 
@@ -1030,6 +1152,12 @@ function playEnergyCard(card) {
 
   const shatter = new CardShatter(card, target.x, target.y, [100, 220, 255], () => {
     player.energy = Math.min(player.energy + card.data.energyProvided, MAX_ENERGY);
+    if (activeClassId === "bunny") {
+      bunnyRecordEnergyCard(player);
+    }
+
+    applyEnergyEffect(card.data.effect);
+
     tutorialEvent("playEnergy");
 
     discard.push(card);

@@ -26,6 +26,10 @@ const MM_BUTTONS = [
     state: "classSelection"
   },
   {
+    label: "Tutorial",
+    link: "combat/combat_testing.html?tutorial&from=menu"
+  },
+  {
     label: "Achievements",
     state: null
   },
@@ -323,6 +327,11 @@ function mmMousePressed() {
 
     const item =
       MM_BUTTONS[i];
+
+    if (item.link) {
+      window.location.href = item.link;
+      return false;
+    }
 
     // Placeholder buttons.
     if (!item.state) {

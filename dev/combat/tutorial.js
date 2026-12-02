@@ -6,8 +6,8 @@
 // "next" means the player clicks the Next button.
 const TUTORIAL_STEPS = [
     { text: "Welcome! The enemy is at the top. Below the arena are your sanity bar and your hand. Energy is on the right.", waitFor: "next" },
-    { text: "Cards need Energy. Drag a blue Energy card into the arena.", waitFor: "playEnergy" },
-    { text: "Brown cards are combat cards. Drag Swipe into the arena.", waitFor: "playCombat" },
+    { text: "Cards need Energy. Drag a purple/blue Energy card into the arena.", waitFor: "playEnergy" },
+    { text: "Gold cards are combat cards. Drag Swipe into the arena.", waitFor: "playCombat" },
     { text: "Drag from Swipe to the enemy to attack. It costs 1 Energy.", waitFor: "attack" },
     { text: "The enemy attacks back! Keep your sanity above 0.", waitFor: "enemyTurnDone" },
     { text: "Used cards go to the discard pile, and you draw a new card.", waitFor: "next" },
@@ -31,6 +31,7 @@ const TUT_BOX = { x: 20, y: 60, w: 280, h: 180 };
 
 let tutorialMode = false; // true only during the tutorial battle
 let tutorialStep = 0;     // which step we are on (index into TUTORIAL_STEPS)
+let tutorialDone = new Set();
 let tutNextButton;
 let tutSkipButton;
 
@@ -42,16 +43,31 @@ function setupTutorial() {
     tutNextButton.w = 90;
 }
 
+function wantsTutorial() {
+  return new URLSearchParams(window.location.search).has("tutorial");
+}
+
+function cameFromMenu() {
+  return new URLSearchParams(window.location.search).get("from") === "menu";
+}
+
 function startTutorial() {
     tutorialMode = true;
     tutorialStep = 0;
+    tutorialDone = new Set();
     startBattle();
 }
 
-// Leave the tutorial and continue into a normal battle
+// Leave the tutorial: back to the main game if opened from the menu,
+// otherwise continue into a normal battle (test page)
 function finishTutorial() {
-    tutorialMode = false;
-    startBattle();
+  if (cameFromMenu()) {
+    window.location.href = "../index.html";
+    return;
+  }
+
+  tutorialMode = false;
+  startBattle();
 }
 
 function currentTutorialStep() {
@@ -61,6 +77,9 @@ function currentTutorialStep() {
 // Go to the next step, or finish after the last one
 function advanceTutorial() {
   tutorialStep++;
+  while (tutorialStep < TUTORIAL_STEPS.length && tutorialDone.has(TUTORIAL_STEPS[tutorialStep].waitFor)) {
+    tutorialStep++;
+  }
   if (tutorialStep >= TUTORIAL_STEPS.length) {
     finishTutorial();
   }
@@ -68,6 +87,8 @@ function advanceTutorial() {
 
 function tutorialEvent(name) {
   if (!tutorialMode) return;
+
+  tutorialDone.add(name);
 
   if (name === "win") {
     tutorialStep = TUTORIAL_STEPS.length - 1;
