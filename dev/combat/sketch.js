@@ -23,6 +23,13 @@ const SANITY_BAR_Y = 510; // your big shared sanity bar, under the arena
 const HAND_Y = 590;
 
 const MAX_ENERGY = 10;
+const ASSET_PREFIX = "../";
+
+const GOLD_GLOW = [255, 210, 110];
+const ENERGY_GLOW = [124, 74, 255];
+const ENERGY_SHARD_COLORS = [[83, 219, 255], [124, 74, 255]];
+
+let cardImages = {};
 
 let enemy;
 let enemyAI;
@@ -142,6 +149,18 @@ function startBattle() {
 
 }
 
+function getCardImage(path) {
+  if (!path) {
+    return null;
+  }
+
+  if (!cardImages[path]) {
+    cardImages[path] = loadImage(encodeURI(ASSET_PREFIX + path));
+  }
+
+  return cardImages[path];
+}
+
 function makeCard (name, type, data) {
   const c = type === "energy" ? color(60, 120, 150) : color(172, 108, 60);
   const card = new Card(name, 0, 0, c, HAND_W, HAND_H);
@@ -149,6 +168,7 @@ function makeCard (name, type, data) {
   card.type = type;
   card.showBar = false;
   card.data = data;
+  card.img = data ? getCardImage(data.image) : null;
   
   return card;
 }
@@ -261,7 +281,7 @@ function draw() {
   for (const card of board) {
     card.update();
     if (card === hoveredArenaCard) {
-      drawCardGlow(card, [255, 210, 110]);
+      drawCardGlow(card, getGlowColor(card));
     }
     card.draw();
   }
@@ -320,7 +340,7 @@ function draw() {
   if (selectedCard && selectedCard !== draggedCard) {
     selectedCard.update();
     if (canPlayCard(selectedCard)) {
-      drawCardGlow(selectedCard, [255, 210, 110]);
+      drawCardGlow(selectedCard, getGlowColor(selectedCard));
     }
     selectedCard.draw();
   }
@@ -705,6 +725,10 @@ function playCard(card) {
   layoutHand();
 }
 
+function getGlowColor(card) {
+  return card.type === "energy" ? ENERGY_GLOW : GOLD_GLOW;
+}
+
 // Pulsing glow drawn behind the card
 function drawCardGlow(card, rgb) {
   const seconds = millis() / 1000;
@@ -717,7 +741,8 @@ function drawCardGlow(card, rgb) {
   drawingContext.shadowBlur = 26;
   drawingContext.shadowColor = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${0.6 + 0.4 * pulse})`;
   fill(rgb[0], rgb[1], rgb[2], 150 + 90* pulse);
-  rect(card.x, card.y, card.w + 10, card.h + 10, 16);
+  const size = card.getDrawSize();
+  rect(card.x, card.y, size.w + 8, size.h + 8, size.w * 0.08);
   pop();
 }
 
@@ -1003,21 +1028,15 @@ function playEnergyCard(card) {
 
   busy = true;
 
-  effects.push(
-    new CardShatter(
-      card,
-      target.x,
-      target.y,
-      [100, 220, 255],
-      () => {
-        player.energy = Math.min(player.energy + card.data.energyProvided, MAX_ENERGY);
-        tutorialEvent("playEnergy");
+  const shatter = new CardShatter(card, target.x, target.y, [100, 220, 255], () => {
+    player.energy = Math.min(player.energy + card.data.energyProvided, MAX_ENERGY);
+    tutorialEvent("playEnergy");
 
-        discard.push(card);
-        drawCard();
+    discard.push(card);
+    drawCard();
 
-        busy = false;
-      }
-    )
-  );
+    busy = false;
+  });
+  shatter.mixColors = ENERGY_SHARD_COLORS;
+  effects.push(shatter);
 }

@@ -104,6 +104,7 @@ class CardShatter {
     this.targetY = targetY;
     this.rgb = rgb;
     this.fillColor = card.baseColor;
+    this.mixColors = null;
     this.frames = 0;
     this.burstFrames = 14;
     this.length = 55;
@@ -156,6 +157,7 @@ class CardShatter {
         rot: 0,
         spin: random(-0.2, 0.2),
         delay: random(0, 10),
+        mix: random(),
       });
     }
   }
@@ -200,7 +202,13 @@ class CardShatter {
       drawingContext.shadowBlur = 0;
       stroke(INK);
       strokeWeight(1.5);
-      fill(this.fillColor);
+      if (this.mixColors) {
+        const a = this.mixColors[0];
+        const b = this.mixColors[1];
+        fill(lerp(a[0], b[0], p.mix), lerp(a[1], b[1], p.mix), lerp(a[2], b[2], p.mix));
+      } else {
+        fill(this.fillColor);
+      }
       triangle(x0, y0, x1, y1, x2, y2);
 
       pop();
