@@ -1,5 +1,6 @@
 /** Whimsy & Woe - Class Selection Screen */
 const CS_NEXT_STATE = "mainMenu";
+let csStartsBattle = false;
 
 //Layout
 const CS_NUM_CARDS = 4;
@@ -315,6 +316,12 @@ function csMousePressed() {
 
     if (!setSelectedClassId(CS_CARDS[csSelected].id)) {
       csSaveError = "Unable to save selected class. Select a profile and try again.";
+      return false;
+    }
+
+    // Continue Adventure: start a battle with this profile
+    if (csStartsBattle) {
+      window.location.href = "combat/combat_testing.html?profile=" + selectedProfile.id;
       return false;
     }
 

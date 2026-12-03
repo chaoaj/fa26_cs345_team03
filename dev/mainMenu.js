@@ -15,7 +15,8 @@ let mmParticles = [];
 const MM_BUTTONS = [
   {
     label: "Continue Adventure",
-    state: "classSelection"
+    state: "classSelection",
+    startsBattle: true
   },
   {
     label: "Deck Builder",
@@ -358,6 +359,7 @@ function mmMousePressed() {
     // OTHER MAIN MENU BUTTONS
     // -----------------------------------------
 
+    csStartsBattle = item.startsBattle === true;
     gameState = item.state;
 
     return false;

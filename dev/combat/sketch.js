@@ -1,4 +1,4 @@
-// Drag cards from your hand into the arena, drag an arrow to the enemy to attack, heal yourself using the heal button.
+// Drag cards from your hand into the arena, drag an arrow to the enemy to attack, press End Turn to pass.
 
 const ATTACK_DAMAGE = 15;
 const HEAL_AMOUNT = 12;
@@ -35,7 +35,7 @@ let enemy;
 let enemyAI;
 let board = [];           // your cards in the arena
 let hand = [];            // your cards in hand
-let buttons = [];         // heal button
+let buttons = [];         // End Turn button
 let effects = [];         // animations currently playing
 let currentTurn = null;   // "player", "enemy", or null before the first card is played
 let busy = false;         // true while an animation plays; blocks clicks
@@ -81,10 +81,10 @@ function setup() {
   energyLayer = createGraphics(90, 410);
   energyLayer.pixelDensity(1);
 
-  // Heal button, to the right of the arena
+  // End Turn button, to the right of the arena
   const bx = arena.x + arena.w / 2 + 12;
   buttons = [
-    new Button("Heal", null, "heal", bx, 40),
+    new Button("End Turn", null, "endTurn", bx, 40),
   ];
   for (const b of buttons) {
     b.w = 90;
@@ -95,12 +95,23 @@ function setup() {
   restartButton = new Button("Restart Battle", null, "restart", 20, 45);
   restartButton.w = 160;
 
+  loadProfileFromUrl();
   setupTutorial();
+
   if (wantsTutorial()) {
     startTutorial();
   } else {
     startBattle();
   }
+}
+
+// Restores the profile passed in the URL (?profile=id) so its class and deck load
+function loadProfileFromUrl() {
+  const profileId = new URLSearchParams(window.location.search).get("profile");
+  if (!profileId || typeof loadProfiles !== "function") return;
+
+  loadProfiles();
+  selectedProfile = profiles.find(p => p && p.id === profileId) ?? null;
 }
 
 function getActiveClassId() {
@@ -398,7 +409,7 @@ function draw() {
 
 // ---------- Turns and actions ----------
 
-// The heal button works only on player's turn while nothing is animating
+// The End Turn button works only on the player's turn while nothing is animating
 function canUseButtons() {
   return currentTurn === "player" && !busy && !gameOverMessage;
 }
@@ -541,17 +552,6 @@ function performAttack(actor) {
       tutorialEvent("use:" + actor.data.id);
     }
 
-    endTurn();
-  }));
-}
-
-// Restores the sanity bar, it costs one turn
-function healPlayer() {
-  busy = true;
-  effects.push(new HealBurst(playerSanity, () => {
-    healBear(player, HEAL_AMOUNT);
-    playerSanity.healTimer = FLASH_FRAMES;
-    syncPlayerBar();
     endTurn();
   }));
 }
@@ -709,10 +709,10 @@ function mousePressed() {
     }
   }
 
-  // Heal button
+  // End Turn button
   for (const b of buttons) {
     if (b.contains(mouseX, mouseY) && canUseButtons()) {
-      healPlayer();
+      endTurn();
       return;
     }
   }
@@ -1020,7 +1020,7 @@ function drawInfoPanel(card) {
   const h = 70;
   let x = card.x + card.w / 2 + 15;
 
-  // Right of the card, or left of it if it would cover the Heal button
+  // Right of the card, or left of it if it would cover the End Turn button
   if (x + w > arena.x + arena.w / 2) {
     x = card.x - card.w / 2 - 15 - w;
   }
