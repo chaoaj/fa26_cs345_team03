@@ -79,3 +79,172 @@ const CorruptedBearAbilities = {
 function resolveCorruptedDecay(target) {
   return corruptedBearDealDamage(target, target.decay ?? 0);
 }
+
+// ==================================================
+// ENERGY MANAGEMENT
+// ==================================================
+
+function corruptedBearGainEnergy(boss, amount) {
+  const gained = Math.max(0, Math.floor(amount));
+
+  boss.energy = Math.max(0, boss.energy ?? 0) + gained;
+
+  return gained;
+}
+
+
+// ==================================================
+// COMMON ENERGY ABILITIES
+// ==================================================
+
+function corruptedBearCorruptedEssence(boss, target) {
+  return corruptedBearGainEnergy(boss, 1);
+}
+
+function corruptedBearTaintedFlow(boss, target) {
+  target.nextHealingMultiplier =
+    (target.nextHealingMultiplier ?? 1) * 0.75;
+
+  return corruptedBearGainEnergy(boss, 1);
+}
+
+function corruptedBearDecayInfusion(boss, target) {
+  corruptedBearApplyDecay(target, 1);
+
+  return corruptedBearGainEnergy(boss, 1);
+}
+
+
+// ==================================================
+// RARE ENERGY ABILITIES
+// ==================================================
+
+function corruptedBearBlightedRenewal(boss, target) {
+  boss.pendingCardDraws =
+    (boss.pendingCardDraws ?? 0) + 1;
+
+  return corruptedBearGainEnergy(boss, 1);
+}
+
+function corruptedBearUnstableSurge(boss, target) {
+  target.nextAttackMultiplier =
+    (target.nextAttackMultiplier ?? 1) * 0.75;
+
+  return corruptedBearGainEnergy(boss, 2);
+}
+
+function corruptedBearCorruptedMomentum(boss, target) {
+  corruptedBearApplyDecay(target, 1);
+
+  return corruptedBearGainEnergy(boss, 2);
+}
+
+
+// ==================================================
+// EPIC ENERGY ABILITIES
+// ==================================================
+
+function corruptedBearWitheringCurrent(boss, target) {
+  target.healingReductionMultiplier = 0.5;
+
+  target.healingReductionTurns = Math.max(
+    target.healingReductionTurns ?? 0,
+    1
+  );
+
+  return corruptedBearGainEnergy(boss, 2);
+}
+
+function corruptedBearOverwhelmingTorrents(boss, target) {
+  const energyGain = (target.decay ?? 0) >= 5
+    ? 3
+    : 2;
+
+  return corruptedBearGainEnergy(boss, energyGain);
+}
+
+
+// ==================================================
+// LEGENDARY ENERGY ABILITIES
+// ==================================================
+
+function corruptedBearCorruptionWell(boss, target) {
+  corruptedBearApplyDecay(target, 2);
+
+  return corruptedBearGainEnergy(boss, 3);
+}
+
+function corruptedBearFeralResonance(boss, target) {
+  target.nextArmorMultiplier =
+    (target.nextArmorMultiplier ?? 1) * 0.5;
+
+  return corruptedBearGainEnergy(boss, 3);
+}
+
+
+// ==================================================
+// ENERGY ABILITY REGISTRY
+// ==================================================
+
+const CorruptedBearEnergyAbilities = {
+  corruptedEssence: corruptedBearCorruptedEssence,
+  taintedFlow: corruptedBearTaintedFlow,
+  decayInfusion: corruptedBearDecayInfusion,
+
+  blightedRenewal: corruptedBearBlightedRenewal,
+  unstableSurge: corruptedBearUnstableSurge,
+  corruptedMomentum: corruptedBearCorruptedMomentum,
+
+  witheringCurrent: corruptedBearWitheringCurrent,
+  overwhelmingTorrents: corruptedBearOverwhelmingTorrents,
+
+  corruptionWell: corruptedBearCorruptionWell,
+  feralResonance: corruptedBearFeralResonance
+};
+
+
+// ==================================================
+// COMBAT ENGINE INTEGRATION HELPERS
+// ==================================================
+
+// Consumes the single-use healing reduction.
+function corruptedBearModifyHealing(target, amount) {
+  let healing = Math.max(0, amount);
+
+  if (healing === 0) {
+    return 0;
+  }
+
+  healing *= target.healingReductionMultiplier ?? 1;
+  healing *= target.nextHealingMultiplier ?? 1;
+
+  target.nextHealingMultiplier = 1;
+
+  return Math.max(0, Math.floor(healing));
+}
+
+
+// Call at the end of the affected character's turn.
+function resolveCorruptedBearHealingReduction(target) {
+  target.healingReductionTurns = Math.max(
+    0,
+    (target.healingReductionTurns ?? 0) - 1
+  );
+
+  if (target.healingReductionTurns === 0) {
+    target.healingReductionMultiplier = 1;
+  }
+}
+
+
+// The combat engine performs the requested draws.
+function consumeCorruptedBearPendingDraws(boss) {
+  const draws = Math.max(
+    0,
+    boss.pendingCardDraws ?? 0
+  );
+
+  boss.pendingCardDraws = 0;
+
+  return draws;
+}
