@@ -83,6 +83,10 @@ class Card {
 
   // Your cards: warm wood with a cream inner border and dark cartoon outline
   drawForestBody(bodyColor) {
+    if (this.img && this.img.width > 1) {
+      this.drawImageBody();
+      return;
+    }
     stroke(INK);
     strokeWeight(3);
     fill(bodyColor);
@@ -99,6 +103,22 @@ class Card {
     textStyle(BOLD);
     textSize(min(18, this.w * 0.17)); // smaller text on smaller cards
     text(this.name, this.x, this.y);
+  }
+
+    // The size the card is actually drawn at (artwork keeps its own shape)
+  getDrawSize() {
+    if (this.img && this.img.width > 1) {
+      const scale = min(this.w / this.img.width, this.h / this.img.height);
+      return { w: this.img.width * scale, h: this.img.height * scale };
+    }
+    return { w: this.w, h: this.h };
+  }
+
+  // Card with its artwork: the picture fits inside the card without stretching
+  drawImageBody() {
+    const size = this.getDrawSize();
+    imageMode(CENTER);
+    image(this.img, this.x, this.y, size.w, size.h);
   }
 
   // Shadow creatures: dark purple, glowing pink edge, angry glowing eyes

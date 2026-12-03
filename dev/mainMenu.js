@@ -15,7 +15,8 @@ let mmParticles = [];
 const MM_BUTTONS = [
   {
     label: "Continue Adventure",
-    state: "classSelection"
+    state: "classSelection",
+    startsBattle: true
   },
   {
     label: "Deck Builder",
@@ -24,6 +25,10 @@ const MM_BUTTONS = [
   {
     label: "Choose Class",
     state: "classSelection"
+  },
+  {
+    label: "Tutorial",
+    link: "combat/combat_testing.html?tutorial"
   },
   {
     label: "Achievements",
@@ -328,6 +333,12 @@ function mmMousePressed() {
     const item =
       MM_BUTTONS[i];
 
+    if (item.link) {
+      const profile = selectedProfile ? "&profile=" + selectedProfile.id : "";
+      window.location.href = item.link + profile;
+      return false;
+    }
+
     // Placeholder buttons.
     if (!item.state) {
       return false;
@@ -353,6 +364,7 @@ function mmMousePressed() {
     // OTHER MAIN MENU BUTTONS
     // -----------------------------------------
 
+    csStartsBattle = item.startsBattle === true;
     gameState = item.state;
 
     return false;

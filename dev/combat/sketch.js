@@ -1,4 +1,4 @@
-// Drag cards from your hand into the arena, drag an arrow to the enemy to attack, heal yourself using the heal button.
+// Drag cards from your hand into the arena, drag an arrow to the enemy to attack, press End Turn to pass.
 
 const ATTACK_DAMAGE = 15;
 const HEAL_AMOUNT = 12;
@@ -23,15 +23,23 @@ const SANITY_BAR_Y = 510; // your big shared sanity bar, under the arena
 const HAND_Y = 590;
 
 const MAX_ENERGY = 10;
+const ASSET_PREFIX = "../";
+
+const GOLD_GLOW = [255, 210, 110];
+const ENERGY_GLOW = [124, 74, 255];
+const ENERGY_SHARD_COLORS = [[83, 219, 255], [124, 74, 255]];
+
+let cardImages = {};
 
 let enemy;
 let enemyAI;
 let board = [];           // your cards in the arena
 let hand = [];            // your cards in hand
-let buttons = [];         // heal button
+let buttons = [];         // End Turn button
 let effects = [];         // animations currently playing
 let currentTurn = null;   // "player", "enemy", or null before the first card is played
 let busy = false;         // true while an animation plays; blocks clicks
+let shakeAmount = 0;      // how hard the screen is shaking right now (pixels) 
 let gameOverMessage = null;
 let restartButton;
 let arena;                // the drop zone for your cards
@@ -61,6 +69,7 @@ let energyLayer;
 let classInfo = null;
 let player = null;
 let activeClassId = null;
+let battleLog = [];
 
 function setup() {
   createCanvas(CANVAS_W, CANVAS_H);
@@ -73,10 +82,10 @@ function setup() {
   energyLayer = createGraphics(90, 410);
   energyLayer.pixelDensity(1);
 
-  // Heal button, to the right of the arena
+  // End Turn button, to the right of the arena
   const bx = arena.x + arena.w / 2 + 12;
   buttons = [
-    new Button("Heal", null, "heal", bx, 40),
+    new Button("End Turn", null, "endTurn", bx, 40),
   ];
   for (const b of buttons) {
     b.w = 90;
@@ -87,7 +96,28 @@ function setup() {
   restartButton = new Button("Restart Battle", null, "restart", 20, 45);
   restartButton.w = 160;
 
-  startBattle();
+  loadProfileFromUrl();
+  setupTutorial();
+
+  if (wantsTutorial()) {
+    startTutorial();
+  } else {
+    startBattle();
+  }
+}
+
+// Restores the profile passed in the URL (?profile=id) so its class and deck load
+function loadProfileFromUrl() {
+  const profileId = new URLSearchParams(window.location.search).get("profile");
+  if (!profileId || typeof loadProfiles !== "function") return;
+
+  loadProfiles();
+  selectedProfile = profiles.find(p => p && p.id === profileId) ?? null;
+
+  const menuLink = document.getElementById("mainMenuLink");
+  if (menuLink && selectedProfile) {
+    menuLink.href = "../index.html?profile=" + selectedProfile.id;
+  }
 }
 
 function getActiveClassId() {
@@ -101,13 +131,18 @@ function getActiveClassId() {
 // Set everything up for a fresh battle (also used by Restart Battle)
 function startBattle() {
 
-  activeClassId = getActiveClassId();
+  activeClassId = tutorialMode ? "bear" : getActiveClassId();
   classInfo = getClass(activeClassId);
   player = classInfo ? createCharacter(activeClassId) : null;
 
   enemy = new Card("Enemy", width / 2, ENEMY_Y, color(38, 18, 52), BOARD_W, BOARD_H);
   enemy.side = "enemy";
   enemy.isShadow = true; // dark body with glowing eyes
+
+  if (tutorialMode) {
+    enemy.sanity = TUTORIAL_ENEMY_SANITY;
+    enemy.displaySanity = TUTORIAL_ENEMY_SANITY;
+  }
 
   enemyAI = new EnemyAI({healThreshold: ENEMY_HEAL_THRESHOLD});
 
@@ -116,6 +151,7 @@ function startBattle() {
   board = [];
   hand = [];
   effects = [];
+  battleLog = [];
 
 
   // The piles sit in the bottom corners, on either side of the hand
@@ -125,8 +161,16 @@ function startBattle() {
   discardPile.showCount = false;
   discard = [];
   buildDeck();
-  cardsToDeal = START_HAND_SIZE;
   dealTimer = 0;
+
+  if (tutorialMode) {
+    cardsToDeal = START_HAND_SIZE;
+  } else {
+    cardsToDeal = 0;
+    effects.push(new SwirlShuffle(deckPile, () => {
+      cardsToDeal = START_HAND_SIZE;
+    }));
+  }
 
   selectedCard = null;
   draggedCard = null;
@@ -136,6 +180,18 @@ function startBattle() {
 
 }
 
+function getCardImage(path) {
+  if (!path) {
+    return null;
+  }
+
+  if (!cardImages[path]) {
+    cardImages[path] = loadImage(encodeURI(ASSET_PREFIX + path));
+  }
+
+  return cardImages[path];
+}
+
 function makeCard (name, type, data) {
   const c = type === "energy" ? color(60, 120, 150) : color(172, 108, 60);
   const card = new Card(name, 0, 0, c, HAND_W, HAND_H);
@@ -143,11 +199,16 @@ function makeCard (name, type, data) {
   card.type = type;
   card.showBar = false;
   card.data = data;
+  card.img = data ? getCardImage(data.image) : null;
   
   return card;
 }
 
 function getBattleDeck() {
+  if (tutorialMode) {
+    // reversed, because cards are drawn from the END of the deck (deck.pop())
+    return { classId: "bear", cards: [...TUTORIAL_DECK].reverse() };
+  }
   try {
     const equipped = getEquippedDeck();
     if (equipped && equipped.classId === activeClassId) {
@@ -182,7 +243,9 @@ function buildDeck() {
 
     console.warn("Unknown card in deck:", id);
   }
-  shuffle(deck, true);
+  if (!tutorialMode) {
+    shuffle(deck, true); // the tutorial keeps its scripted order
+  }
 }
 
 function drawCard() {
@@ -190,10 +253,23 @@ function drawCard() {
     if (discard.length === 0) {
       return;
     }
+    // Reshuffle: the discard pile becomes the new deck
     deck = discard;
     discard = [];
     shuffle(deck, true);
+
+    // The used cards fly from the discard pile to the deck,
+    // and the new card is drawn once they land
+    effects.push(new SwirlShuffle(deckPile, () => takeTopCard(), discardPile));
+    return;
   }
+
+  takeTopCard();
+}
+
+// Moves the top card of the deck into your hand
+function takeTopCard() {
+  if (deck.length === 0) return; // nothing left (another draw got there first)
 
   const card = deck.pop();
   card.x = deckPile.x;
@@ -222,12 +298,25 @@ function discardCard(card) {
   layoutBoard();
 }
 
+function shakeScreen(amount) {
+  shakeAmount = max(shakeAmount, amount);
+}
+
 function draw() {
+  push(); // everything until the matching pop() can shake
+  if (shakeAmount > 0.5) {
+    translate(random(-shakeAmount, shakeAmount), random(-shakeAmount, shakeAmount));
+    shakeAmount *= 0.85; // fade out a bit each frame
+  } else {
+    shakeAmount = 0;
+  }
+
   drawBackground(); // forest scene + fireflies
   updateHover();
   updateArenaHover();
 
   drawTurnText();
+  drawStatusPanels();
 
   const lockedOn = aimingCard && enemy.contains(mouseX, mouseY);
 
@@ -243,13 +332,13 @@ function draw() {
   dealCards();
   deckPile.count = deck.length;
   discardPile.count = discard.length;
-  deckPile.draw();
-  discardPile.draw();
+  if (!deckPile.hidden) deckPile.draw();      // hidden while the shuffle swirl draws it
+  if (!discardPile.hidden) discardPile.draw();
 
   for (const card of board) {
     card.update();
     if (card === hoveredArenaCard) {
-      drawCardGlow(card, [255, 210, 110]);
+      drawCardGlow(card, getGlowColor(card));
     }
     card.draw();
   }
@@ -276,6 +365,7 @@ function draw() {
     e.draw();
   }
   effects = effects.filter((e) => !e.done);
+  pop();
 
   if (gameOverMessage) {
     push();
@@ -288,7 +378,7 @@ function draw() {
     text(gameOverMessage, 20, 25);
     pop();
 
-    restartButton.draw(true);
+    if (!tutorialMode) restartButton.draw(true);
   }
 
   if (aimingCard) {
@@ -308,7 +398,7 @@ function draw() {
   if (selectedCard && selectedCard !== draggedCard) {
     selectedCard.update();
     if (canPlayCard(selectedCard)) {
-      drawCardGlow(selectedCard, [255, 210, 110]);
+      drawCardGlow(selectedCard, getGlowColor(selectedCard));
     }
     selectedCard.draw();
   }
@@ -318,6 +408,8 @@ function draw() {
     draggedCard.draw();
   }
 
+  drawTutorial();
+
   if (!aimingCard) {
     drawGameCursor(getCursorMode());
   }
@@ -325,7 +417,7 @@ function draw() {
 
 // ---------- Turns and actions ----------
 
-// The heal button works only on player's turn while nothing is animating
+// The End Turn button works only on the player's turn while nothing is animating
 function canUseButtons() {
   return currentTurn === "player" && !busy && !gameOverMessage;
 }
@@ -348,6 +440,9 @@ function canPlayCard(card) {
 }
 
 function getCardCost(card) {
+  if (activeClassId === "bunny" && card.type === "combat") {
+    return bunnyCost(player, card.data);
+  }
   return card.data.energyCost ?? 1;
 }
 
@@ -372,6 +467,18 @@ function hitPlayer(amount) {
   syncPlayerBar();
 }
 
+function getBunnyContext(card) {
+  const combo = player.combo ?? 0;
+  let overcharge = 0;
+
+  if (card.data.overcharge && getCardCost(card) === 0) {
+    overcharge = player.energy;
+    player.energy = 0;
+  }
+
+  return {combo, overcharge};
+}
+
 function useCardAbility(card) {
   const ability = getCombatAbilityFunction(activeClassId, card.data.id);
 
@@ -383,7 +490,12 @@ function useCardAbility(card) {
 
   const sanityBefore = enemy.sanity;
   const playerSanityBefore = player.sanity;
-  ability(player, enemy);
+  if (activeClassId === "bunny") {
+    ability(player, enemy, getBunnyContext(card));
+    player.combo = (player.combo ?? 0) + 1;
+  } else {
+    ability(player, enemy);
+  }
 
   if (enemy.sanity < sanityBefore) {
     enemy.hitTimer = FLASH_FRAMES;
@@ -409,8 +521,9 @@ function performAttack(actor) {
   }
   busy = true;
 
-  effects.push(new AttackProjectile(actor, target, () => {
+  effects.push(getAttackEffect(actor, target, () => {
     const sanityBefore = target.sanity;
+    const before = captureState();
 
     if (actor.side === "player") {
       useCardAbility(actor);
@@ -419,6 +532,15 @@ function performAttack(actor) {
     }
 
     const damage = sanityBefore - target.sanity;
+
+    if (actor.side === "player") {
+      logEvent(actor.name + ": " + describeResult(before), GOLD);
+    } else {
+      const blocked = before.armor - (player.armor ?? 0);
+      let line = damage > 0 ? "Enemy hit you for " + damage : "Enemy attacked, no damage";
+      if (blocked > 0) line += " (" + blocked + " blocked)";
+      logEvent(line, ENEMY_LOG_COLOR);
+    }
 
     if (damage > 0) {
       effects.push(new FloatingText(
@@ -444,19 +566,10 @@ function performAttack(actor) {
 
       discardCard(actor);
       drawCard();
+      tutorialEvent("attack");
+      tutorialEvent("use:" + actor.data.id);
     }
 
-    endTurn();
-  }));
-}
-
-// Restores the sanity bar, it costs one turn
-function healPlayer() {
-  busy = true;
-  effects.push(new HealBurst(playerSanity, () => {
-    healBear(player, HEAL_AMOUNT);
-    playerSanity.healTimer = FLASH_FRAMES;
-    syncPlayerBar();
     endTurn();
   }));
 }
@@ -479,15 +592,77 @@ function startEnemyTurn() {
 
 function enemyHeal() {
   effects.push(new HealBurst(enemy, () => {
+    const before = enemy.sanity;
     enemy.heal(HEAL_AMOUNT);
+    logEvent("Enemy healed: " + (enemy.sanity - before), ENEMY_LOG_COLOR);
     endTurn();
   }));
 }
 
+function tickBleed(target) {
+  const stacks = target.bleed ?? 0;
+  if (stacks <= 0) {
+    return;
+  }
+
+  dealBearDamage(target, stacks);
+  target.bleed = stacks - 1;
+}
+
+// End of a round (after the enemy acts): status effects deal damage,
+// then round-based class effects reset
+function endRound() {
+  const enemyBefore = enemy.sanity;
+  const playerBefore = player.sanity;
+  const enemySource = statusSource(enemy); // named before the stacks tick down
+  const playerSource = statusSource(player);
+
+  // The enemy takes its status damage first, then the player
+  tickBleed(enemy);
+  tickBleed(player);
+
+  if (activeClassId === "bunny") {
+    bunnyEndRound(player, enemy); // poison damage (or removal), combo resets
+  }
+  if (activeClassId === "wolf") {
+    wolfEndRound(player); // packmate chance resets
+  }
+
+  showStatusDamage(enemy, enemyBefore - enemy.sanity);
+  showStatusDamage(playerSanity, playerBefore - player.sanity);
+
+  if (enemyBefore > enemy.sanity) logEvent("Enemy took " + (enemyBefore - enemy.sanity) + " from " + enemySource, STATUS_LOG_COLOR);
+  if (playerBefore > player.sanity) logEvent("You took " + (playerBefore - player.sanity) + " from " + playerSource, STATUS_LOG_COLOR);
+  syncPlayerBar();
+}
+
+// "bleed", "poison" or "bleed + poison", for the log
+function statusSource(target) {
+  const kinds = [];
+  if ((target.bleed ?? 0) > 0) kinds.push("bleed");
+  if ((target.poison ?? 0) > 0) kinds.push("poison");
+  return kinds.join(" + ") || "status";
+}
+
+// Green damage number + flash for damage from status effects
+function showStatusDamage(target, amount) {
+  if (amount <= 0) return;
+
+  effects.push(new FloatingText("-" + amount, target.x + 60, target.y, [150, 230, 90], 26));
+  target.hitTimer = FLASH_FRAMES;
+}
+
 // Checks for a winner, then passes the turn to the other side
 function endTurn() {
+  const enemyJustActed = currentTurn === "enemy";
+
+  if (enemyJustActed) {
+    endRound();
+  }
+
   if (enemy.sanity <= 0) {
     gameOverMessage = "Enemy went insane! You win.";
+    tutorialEvent("win");
   } else if (player.sanity <= 0) {
     gameOverMessage = "You lost your mind... Returning to checkpoint.";
   }
@@ -498,6 +673,10 @@ function endTurn() {
     currentTurn = "player";
   }
   busy = false;
+
+  if (enemyJustActed) {
+    tutorialEvent("enemyTurnDone");
+  }
 
   // The enemy acts on its own...
   if (currentTurn === "enemy" && !gameOverMessage) {
@@ -528,7 +707,8 @@ function drawTurnText() {
 // ---------- Mouse ----------
 
 function mousePressed() {
-  if (gameOverMessage && restartButton.contains(mouseX, mouseY)) {
+  if (tutorialMousePressed()) return;
+  if (gameOverMessage && !tutorialMode && restartButton.contains(mouseX, mouseY)) {
     startBattle();
     return;
   }
@@ -562,10 +742,11 @@ function mousePressed() {
     }
   }
 
-  // Heal button
+  // End Turn button
   for (const b of buttons) {
     if (b.contains(mouseX, mouseY) && canUseButtons()) {
-      healPlayer();
+      logEvent("You ended your turn", CREAM);
+      endTurn();
       return;
     }
   }
@@ -675,9 +856,14 @@ function playCard(card) {
     card.targetW = BOARD_W;
     card.targetH = BOARD_H;
     layoutBoard();
+    tutorialEvent("playCombat");
   }
 
   layoutHand();
+}
+
+function getGlowColor(card) {
+  return card.type === "energy" ? ENERGY_GLOW : GOLD_GLOW;
 }
 
 // Pulsing glow drawn behind the card
@@ -692,7 +878,8 @@ function drawCardGlow(card, rgb) {
   drawingContext.shadowBlur = 26;
   drawingContext.shadowColor = `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${0.6 + 0.4 * pulse})`;
   fill(rgb[0], rgb[1], rgb[2], 150 + 90* pulse);
-  rect(card.x, card.y, card.w + 10, card.h + 10, 16);
+  const size = card.getDrawSize();
+  rect(card.x, card.y, size.w + 8, size.h + 8, size.w * 0.08);
   pop();
 }
 
@@ -867,7 +1054,7 @@ function drawInfoPanel(card) {
   const h = 70;
   let x = card.x + card.w / 2 + 15;
 
-  // Right of the card, or left of it if it would cover the Heal button
+  // Right of the card, or left of it if it would cover the End Turn button
   if (x + w > arena.x + arena.w / 2) {
     x = card.x - card.w / 2 - 15 - w;
   }
@@ -908,7 +1095,7 @@ function getCursorMode() {
     if (b.contains(mouseX, mouseY) && canUseButtons()) return "hover";
   }
 
-  if (gameOverMessage && restartButton.contains(mouseX, mouseY)) return "hover";
+  if (gameOverMessage && !tutorialMode && restartButton.contains(mouseX, mouseY)) return "hover";
 
   return "normal";
 }
@@ -973,25 +1160,289 @@ function getNextEnergyTarget() {
   };
 }
 
+// Applies an energy card's special effect (from energyCards.js).
+// Effects that need turn phases (cost reduction, carrying energy) come later.
+function applyEnergyEffect(effect) {
+  if (!effect) return; // Basic and Double Energy have no effect
+
+  switch (effect.type) {
+    case "restoreSanity":
+      healBear(player, effect.amount);
+      playerSanity.healTimer = FLASH_FRAMES;
+      break;
+
+    case "gainArmor":
+      gainBearArmor(player, effect.amount);
+      break;
+
+    case "conditionalArmor":
+      // e.g. Sturdy Energy: armor only if sanity is below 50%
+      if (player.sanity < player.maxSanity * effect.condition.value / 100) {
+        gainBearArmor(player, effect.amount);
+      }
+      break;
+
+    case "nextAttackDamage":
+      player.nextAttackBonus = (player.nextAttackBonus ?? 0) + effect.amount;
+      break;
+
+    case "reduceNextEnemyAttack":
+      enemy.nextAttackReduction = (enemy.nextAttackReduction ?? 0) + effect.amount;
+      break;
+
+    case "applyPoison":
+      bunnyPoison(enemy, effect.amount);
+      break;
+
+    case "nextPackmateDamage":
+      player.packmateDamage = (player.packmateDamage ?? 0) + effect.amount;
+      break;
+
+    case "nextAttackPackmateChance":
+      wolfGain(player, effect.chance * 100); // 0.25 → 25% chance
+      break;
+
+    case "additionalPackmate":
+    case "guaranteedPackmate":
+      wolfGain(player, effect.amount * 100); // 100% = one guaranteed packmate
+      break;
+
+    default:
+      console.warn("Energy effect not supported yet:", effect.type);
+  }
+
+  syncPlayerBar();
+}
+
 function playEnergyCard(card) {
   const target = getNextEnergyTarget();
 
   busy = true;
 
-  effects.push(
-    new CardShatter(
-      card,
-      target.x,
-      target.y,
-      [100, 220, 255],
-      () => {
-        player.energy = Math.min(player.energy + card.data.energyProvided, MAX_ENERGY);
+  const shatter = new CardShatter(card, target.x, target.y, [100, 220, 255], () => {
+    const before = captureState();
+    player.energy = Math.min(player.energy + card.data.energyProvided, MAX_ENERGY);
+    if (activeClassId === "bunny") {
+      bunnyRecordEnergyCard(player);
+    }
 
-        discard.push(card);
-        drawCard();
+    applyEnergyEffect(card.data.effect);
+    logEvent(card.name + ": " + describeResult(before), ENERGY_LOG_COLOR);
 
-        busy = false;
-      }
-    )
-  );
+    tutorialEvent("playEnergy");
+
+    discard.push(card);
+    drawCard();
+
+    busy = false;
+  });
+  shatter.mixColors = ENERGY_SHARD_COLORS;
+  effects.push(shatter);
+}
+
+// ---------- Status panels and battle log (top-left) ----------
+
+const NERF_COLOR = [255, 120, 150];        // nerf panel header and border
+const ENEMY_LOG_COLOR = [255, 140, 140];
+const STATUS_LOG_COLOR = [150, 230, 90];
+const ENERGY_LOG_COLOR = [120, 210, 255];
+const LOG_SIZE = 5;                         // how many events are shown
+
+// Adds a line to the battle log, keeping only the newest few
+function logEvent(text, rgb) {
+  battleLog.push({ text, rgb });
+  if (battleLog.length > LOG_SIZE) battleLog.shift();
+}
+
+// The enemy's debuffs right now
+function nerfSnapshot() {
+  return {
+    bleed: enemy.bleed ?? 0,
+    poison: enemy.poison ?? 0,
+    multiplier: enemy.nextAttackMultiplier ?? 1,
+    reduction: enemy.nextAttackReduction ?? 0,
+  };
+}
+
+// Everything a card can change, taken before it is used
+function captureState() {
+  return {
+    enemySanity: enemy.sanity,
+    sanity: player.sanity,
+    armor: player.armor ?? 0,
+    energy: player.energy,
+    buffs: buffSnapshot(),
+    nerfs: nerfSnapshot(),
+  };
+}
+
+// Short summary of what changed since `before`, e.g. "15 dmg, +25% Insight"
+function describeResult(before) {
+  const parts = [];
+  const dealt = before.enemySanity - enemy.sanity;
+  const healed = player.sanity - before.sanity;
+  const armor = (player.armor ?? 0) - before.armor;
+  const energy = player.energy - before.energy;
+  const nerfs = nerfSnapshot();
+
+  if (dealt > 0) parts.push(dealt + " dmg");
+  if (healed > 0) parts.push("+" + healed + " sanity");
+  if (armor > 0) parts.push("+" + armor + " armor");
+  if (energy > 0) parts.push("+" + energy + " energy");
+  parts.push(...describeBuffChange(before.buffs, buffSnapshot()));
+  if (nerfs.bleed > before.nerfs.bleed) parts.push("+" + (nerfs.bleed - before.nerfs.bleed) + " bleed");
+  if (nerfs.poison > before.nerfs.poison) parts.push("+" + (nerfs.poison - before.nerfs.poison) + " poison");
+  if (nerfs.multiplier < before.nerfs.multiplier) parts.push("enemy weakened");
+  if (nerfs.reduction > before.nerfs.reduction) parts.push("enemy blunted");
+
+  return parts.length > 0 ? parts.join(", ") : "no effect";
+}
+
+// Rows for the buff panel: your stored class buffs
+function getBuffRows() {
+  const rows = [];
+
+  const insight = player.insight ?? 0;
+  if (insight > 0) {
+    rows.push({ title: "Insight " + insight + "%", detail: "next big attack x" + (1 + insight / 100).toFixed(2) });
+  }
+
+  const pack = player.packmateChance ?? 0;
+  if (pack > 0) {
+    const sure = floor(pack / 100); // guaranteed extra hits
+    const extra = pack % 100;       // chance of one more
+    const parts = [];
+    if (sure > 0) parts.push(sure + " sure hit" + (sure > 1 ? "s" : ""));
+    if (extra > 0) parts.push(extra + "% chance");
+    if (player.packmateDamage) parts.push("+" + player.packmateDamage + " dmg");
+    rows.push({ title: "Packmate " + pack + "%", detail: parts.join(", ") });
+  }
+
+  if ((player.nextAttackBonus ?? 0) > 0) {
+    rows.push({ title: "Charged", detail: "next attack +" + player.nextAttackBonus + " dmg" });
+  }
+  if ((player.furyAttacks ?? 0) > 0) {
+    rows.push({ title: "Fury", detail: "next " + player.furyAttacks + " attacks +50%" });
+  }
+  return rows;
+}
+
+// Rows for the nerf panel: debuffs on the enemy
+function getNerfRows() {
+  const n = nerfSnapshot();
+  const rows = [];
+  if (n.bleed > 0) rows.push({ title: "Bleed " + n.bleed, detail: n.bleed + " dmg next round" });
+  if (n.poison > 0) rows.push({ title: "Poison " + n.poison, detail: n.poison + " dmg at round end" });
+  if (n.multiplier < 1) rows.push({ title: "Weakened", detail: "next attack -" + round((1 - n.multiplier) * 100) + "%" });
+  if (n.reduction > 0) rows.push({ title: "Blunted", detail: "next attack -" + n.reduction + " dmg" });
+  return rows;
+}
+
+// Buffs and nerfs side by side under the turn text, the log under both
+function drawStatusPanels() {
+  if (!player || !enemy || gameOverMessage) return; // Restart Battle uses this spot
+
+  const top = 45;
+  let x = 20;
+  let bottom = top;
+
+  const buffs = getBuffRows();
+  if (buffs.length > 0) {
+    const box = drawStatusBox("BUFFS", buffs, x, top, GOLD);
+    x += box.w + 8;
+    bottom = max(bottom, top + box.h);
+  }
+
+  const nerfs = getNerfRows();
+  if (nerfs.length > 0) {
+    const box = drawStatusBox("ENEMY NERFS", nerfs, x, top, NERF_COLOR);
+    bottom = max(bottom, top + box.h);
+  }
+
+  drawBattleLog(20, bottom === top ? top : bottom + 8);
+}
+
+// A small dark panel with a colored header and a bold title + faded detail per row.
+// Returns its size so the next panel can sit beside or below it.
+function drawStatusBox(header, rows, x, y, rgb) {
+  push();
+  textFont("Georgia");
+
+  // Width fits the longest line
+  textStyle(BOLD);
+  textSize(11);
+  let w = textWidth(header);
+  textStyle(NORMAL);
+  for (const r of rows) w = max(w, textWidth(r.detail));
+  textStyle(BOLD);
+  textSize(13);
+  for (const r of rows) w = max(w, textWidth(r.title));
+  w += 20;
+
+  const rowH = 30;
+  const h = 24 + rows.length * rowH;
+
+  fill(32, 18, 42, 215);
+  stroke(rgb[0], rgb[1], rgb[2], 200);
+  strokeWeight(1.5);
+  rect(x, y, w, h, 8);
+
+  noStroke();
+  textAlign(LEFT, TOP);
+  fill(rgb);
+  textSize(11);
+  text(header, x + 10, y + 7);
+
+  for (let i = 0; i < rows.length; i++) {
+    const ry = y + 22 + i * rowH;
+    fill(CREAM);
+    textStyle(BOLD);
+    textSize(13);
+    text(rows[i].title, x + 10, ry);
+    fill(CREAM[0], CREAM[1], CREAM[2], 170);
+    textStyle(NORMAL);
+    textSize(11);
+    text(rows[i].detail, x + 10, ry + 15);
+  }
+  pop();
+
+  return { w, h };
+}
+
+// The last few events, newest at the bottom; older lines fade
+function drawBattleLog(x, y) {
+  if (battleLog.length === 0) return;
+
+  push();
+  textFont("Georgia");
+  textSize(12);
+  textStyle(NORMAL);
+  let w = 0;
+  for (const e of battleLog) w = max(w, textWidth(e.text));
+  w = max(w + 20, 160);
+
+  const lineH = 16;
+  const h = 26 + battleLog.length * lineH;
+
+  fill(32, 18, 42, 230);
+  stroke(CREAM[0], CREAM[1], CREAM[2], 130);
+  strokeWeight(1.5);
+  rect(x, y, w, h, 8);
+
+  noStroke();
+  textAlign(LEFT, TOP);
+  fill(CREAM);
+  textStyle(BOLD);
+  textSize(11);
+  text("LOG", x + 10, y + 7);
+  textSize(12);
+
+  textStyle(NORMAL);
+  for (let i = 0; i < battleLog.length; i++) {
+    const e = battleLog[i];
+    const age = battleLog.length - 1 - i;        // 0 = newest
+    fill(e.rgb[0], e.rgb[1], e.rgb[2], max(150, 255 - age * 25));
+    text(e.text, x + 10, y + 23 + i * lineH);
+  }
+  pop();
 }

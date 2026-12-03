@@ -45,14 +45,18 @@
 </head>
 <body>
   <nav class="test-navigation" aria-label="Testing navigation">
+    <a id="mainMenuLink" href="../index.html">Main Menu</a>
     <a href="index.html">Testing Menu</a>
     <a href="boss_testing/index.html">General Boss Testing</a>
+    <a href="combat_testing.html">Normal Battle</a>
+    <a href="combat_testing.html?tutorial">Play Tutorial</a>
   </nav>
   <!-- Load order matters: classes first, sketch last -->
   <script src="background.js"></script>
   <script src="card.js"></script>
   <script src="playersanity.js"></script>
   <script src="button.js"></script>
+  <script src="tutorial.js"></script>
   <script src="effects.js"></script>
   <script src="pile.js"></script>
   <script src="cursor.js"></script>
@@ -67,8 +71,11 @@
   <script src="../classes/wolf/wolfAbilities.js"></script>
   <script src="../classes/wolf/wolfClass.js"></script>
   <script src="../classes/classRegistry.js"></script>
+  <script src="../profiles.js"></script>
   <script src="../deckBuilder/energyCards.js"></script>
   <script src="../deckBuilder/deckBuilder.js"></script>
+  <script src="abilityEffects.js"></script>
+  <script src="animationGroups.js"></script>
   <script src="sketch.js"></script>
 </body>
 </html>
