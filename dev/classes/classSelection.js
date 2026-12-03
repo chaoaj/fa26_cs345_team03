@@ -14,6 +14,9 @@ const CS_DESC_H = 70;
 const CS_DESC_GAP = 12;
 const CS_DESC_PAD = 10;
 
+//sounds
+let buttonClickSound;
+
 //Story box
 const CS_STORY = { w: 580, h: 380 };
 const CS_STORY_PAD = 32;
@@ -38,6 +41,10 @@ let csSaveError = "";
 const CS_IMG_CROP = {x: 0.22, y: 0.03, w: 0.54, h: 0.96};
 const CS_ART_H = 250;
 let csImagesRequested = false;
+
+function csPreloadSounds() {
+  buttonClickSound = loadSound("assets/sounds/button.click.wav");
+}
 
 function csLoadImages() {
   if (csImagesRequested) return;
@@ -318,6 +325,9 @@ function csMousePressed() {
       return false;
     }
 
+    if (buttonClickSound && buttonClickSound.isLoaded()) {
+        buttonClickSound.play();
+    }
     gameState = CS_NEXT_STATE;
     return false;
   }
@@ -325,6 +335,11 @@ function csMousePressed() {
   // Click on a card -> select it and open its story box.
   for (let i = 0; i < CS_NUM_CARDS; i++) {
     if (csHovered(i)) {
+      if (buttonClickSound && buttonClickSound.isLoaded()) {
+        buttonClickSound.play();
+      }
+
+
       csSelected = i;
       csStoryOpen = i;
       csSaveError = "";

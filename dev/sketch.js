@@ -69,6 +69,11 @@ function preload() {
     "assets/main-menu-background.png"
   );
 
+  //Class selection button sound
+  buttonClickSound = loadSound(
+    "assets/sounds/button.click.wav"
+  );
+
   // Deck builder artwork.
   dbPreload();
 }

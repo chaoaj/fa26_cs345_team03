@@ -217,6 +217,12 @@ function dbButton(
   pop();
 }
 
+function dbPlayClickSound() {
+  if (buttonClickSound && buttonClickSound.isLoaded()) {
+    buttonClickSound.play();
+  }
+}
+
 // =====================================================
 // CARD DATA
 // =====================================================
@@ -3417,6 +3423,9 @@ function dbHandleExitModalClick() {
 // =====================================================
 
 function dbMousePressed() {
+
+  dbPlayClickSound();
+
   const saved =
     DB_LAYOUT.saved;
 

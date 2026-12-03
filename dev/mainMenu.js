@@ -321,6 +321,10 @@ function mmMousePressed() {
       continue;
     }
 
+    if (buttonClickSound && buttonClickSound.isLoaded()) {
+      buttonClickSound.play();
+    }
+
     const item =
       MM_BUTTONS[i];
 
