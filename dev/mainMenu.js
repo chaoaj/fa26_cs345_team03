@@ -26,6 +26,10 @@ const MM_BUTTONS = [
     state: "classSelection"
   },
   {
+    label: "Tutorial",
+    link: "combat/combat_testing.html?tutorial"
+  },
+  {
     label: "Achievements",
     state: null
   },
@@ -188,6 +192,13 @@ function mmDraw() {
     height
   );
 
+
+  // ---------------------------------------------
+  // CLASS BANNERS
+  // ---------------------------------------------
+
+  cbDraw();
+
   // ---------------------------------------------
   // MAIN TITLE
   // ---------------------------------------------
@@ -290,8 +301,9 @@ function mmDraw() {
 
   pop();
 
-  // Normal cursor for main menu.
-  cursor(ARROW);
+  // Class-specific magical butterfly cursor.
+  drawCursorParticles();
+  drawMagicCursor();
 }
 
 // =====================================================
@@ -313,8 +325,18 @@ function mmMousePressed() {
       continue;
     }
 
+    if (buttonClickSound && buttonClickSound.isLoaded()) {
+      buttonClickSound.play();
+    }
+
     const item =
       MM_BUTTONS[i];
+
+    if (item.link) {
+      const profile = selectedProfile ? "&profile=" + selectedProfile.id : "";
+      window.location.href = item.link + profile;
+      return false;
+    }
 
     // Placeholder buttons.
     if (!item.state) {

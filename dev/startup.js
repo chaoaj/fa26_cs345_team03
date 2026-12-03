@@ -517,100 +517,63 @@ function drawGroundEmbers() {
 
 
 let cursorParticles = [];
-
-// ==========================================
-// CUSTOM MAGICAL MOUSE CURSOR
-// ==========================================
-
-function drawMagicCursor() {
-  push();
-
-  // Hide the normal mouse pointer
-  noCursor();
-
-  const time = millis() * 0.001;
-  const x = mouseX;
-  const y = mouseY;
-
-  // Gentle pulsing effect
-  const pulse = sin(time * 3) * 0.5 + 0.5;
-
-  noStroke();
-
-  // Soft golden aura
-  fill(255, 210, 110, 30 + pulse * 15);
-  circle(x, y, 36 + pulse * 6);
-
-  // Warm middle glow
-  fill(255, 225, 155, 80 + pulse * 25);
-  circle(x, y, 22 + pulse * 3);
-
-  // Bright golden center
-  fill(255, 235, 175, 220);
-  circle(x, y, 11);
-
-  // Tiny ivory core
-  fill(255, 255, 240);
-  circle(x, y, 4);
-
+let mcLastFrame = -1;
+let mcDrawFrame = -1;
+let mcWasDown = false;
+let mcLastClass = null;
+const MC_COLORS = { bear:[82,125,180], bunny:[85,150,91], owl:[146,85,199], wolf:[185,47,64], gold:[255,210,110] };
+function mcClass() {
+  if (typeof gameState !== 'undefined' && gameState === 'startup') return 'gold';
+  if (typeof selectedProfile === 'undefined' || !selectedProfile || typeof getSelectedClassId !== 'function') return 'gold';
+  const id = getSelectedClassId();
+  return MC_COLORS[id] ? id : 'gold';
+}
+function mcInside() { return mouseX >= 0 && mouseX < width && mouseY >= 0 && mouseY < height; }
+function drawCursorParticles() {
+  if (mcLastFrame === frameCount) return;
+  mcLastFrame = frameCount;
+  const id = mcClass();
+  if (id !== mcLastClass) { cursorParticles = []; mcLastClass = id; }
+  const rgb = MC_COLORS[id];
+  const dt = Math.min(3, Math.max(0, (deltaTime || 16.67)/16.67));
+  const down = mouseIsPressed;
+  const moving = Math.hypot(mouseX-pmouseX, mouseY-pmouseY)>1;
+  const count = mcInside() ? (down && !mcWasDown ? 10 : moving && frameCount%2===0 ? 2 : 0) : 0;
+  mcWasDown = down;
+  for(let i=0;i<count && cursorParticles.length<65;i++) {
+    const a=random(TWO_PI), speed=count===10?random(.8,2.5):random(.15,.65);
+    cursorParticles.push({x:mouseX+random(-3,3),y:mouseY+random(-3,3),vx:Math.cos(a)*speed,vy:Math.sin(a)*speed-.25,life:1,size:random(1.3,3),rgb:random()<.25?MC_COLORS.gold:rgb});
+  }
+  push(); noStroke();
+  for(let i=cursorParticles.length-1;i>=0;i--) {
+    const p=cursorParticles[i]; p.x+=p.vx*dt; p.y+=p.vy*dt; p.life-=.045*dt;
+    if(p.life<=0){cursorParticles.splice(i,1);continue;}
+    fill(...p.rgb,65*p.life); circle(p.x,p.y,p.size*3);
+    fill(...p.rgb,220*p.life); circle(p.x,p.y,p.size);
+  }
   pop();
 }
-
-
-// ==========================================
-// MAGICAL PARTICLE TRAIL
-// ==========================================
-
-function drawCursorParticles() {
-
-  // Only spawn particles while moving
-  const moving =
-    abs(mouseX - pmouseX) +
-    abs(mouseY - pmouseY) > 1;
-
-  if (
-    moving &&
-    frameCount % 3 === 0 &&
-    cursorParticles.length < 18
-  ) {
-    cursorParticles.push({
-      x: mouseX + random(-5, 5),
-      y: mouseY + random(-5, 5),
-      vx: random(-0.4, 0.4),
-      vy: random(-0.8, -0.2),
-      size: random(1.5, 3.5),
-      life: 100
-    });
+function drawMagicCursor() {
+  if (!mcInside()) { cursor(ARROW); return; }
+  noCursor();
+  if(mcDrawFrame===frameCount)return;
+  mcDrawFrame=frameCount;
+  const rgb=MC_COLORS[mcClass()], t=millis()*.001;
+  const flap=.42+.58*(.5+.5*Math.sin(t*15));
+  const tilt=Math.max(-.45,Math.min(.45,(mouseX-pmouseX)*.035));
+  push(); translate(mouseX,mouseY); rotate(tilt); noStroke();
+  const ctx=drawingContext; ctx.save();
+  ctx.shadowColor=`rgb(${rgb.join(',')})`; ctx.shadowBlur=mouseIsPressed?16:9;
+  for(const side of [-1,1]) {
+    push(); scale(side*flap,1);
+    fill(...rgb,210); stroke(255,235,190,185); strokeWeight(.8);
+    beginShape(); vertex(0,0); bezierVertex(5,-15,19,-17,14,-5); bezierVertex(12,0,6,2,0,2); endShape(CLOSE);
+    beginShape(); vertex(0,1); bezierVertex(15,-1,15,12,8,11); bezierVertex(4,10,1,6,0,1); endShape(CLOSE);
+    stroke(255,245,215,130); line(2,0,10,-8); line(2,3,8,8); pop();
   }
-
-  push();
-  noStroke();
-
-  for (let i = cursorParticles.length - 1; i >= 0; i--) {
-    const p = cursorParticles[i];
-
-    // Drift upward
-    p.x += p.vx;
-    p.y += p.vy;
-
-    // Slowly disappear
-    p.life -= 3;
-
-    // Outer purple glow
-    fill(255, 205, 110, p.life * 0.35);
-    circle(p.x, p.y, p.size * 3);
-
-    // Bright particle center
-    fill(255, 240, 175, p.life * 1.5);
-    circle(p.x, p.y, p.size);
-
-    // Remove expired particles
-    if (p.life <= 0) {
-      cursorParticles.splice(i, 1);
-    }
-  }
-
-  pop();
+  noStroke(); fill(255,239,193); ellipse(0,0,3,12);
+  stroke(255,239,193); strokeWeight(.8); line(-.7,-5,-4,-9); line(.7,-5,4,-9);
+  ctx.restore(); pop();
 }
 
 

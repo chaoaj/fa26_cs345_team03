@@ -69,6 +69,11 @@ function preload() {
     "assets/main-menu-background.png"
   );
 
+  //Class selection button sound
+  buttonClickSound = loadSound(
+    "assets/sounds/button.click.wav"
+  );
+
   // Deck builder artwork.
   dbPreload();
 }
@@ -90,7 +95,11 @@ function setup() {
   // Initialize loading screen.
   loadingSetup();
 
-  // Deck builder setup runs when entering that screen.
+  // Returning from combat with ?profile=id: skip the start screen
+  const profileId = new URLSearchParams(window.location.search).get("profile");
+  if (profileId) {
+    enterProfileMainMenu(profiles.find(p => p && p.id === profileId));
+  }
 }
 
 // =====================================================

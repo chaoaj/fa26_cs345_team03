@@ -104,6 +104,7 @@ class CardShatter {
     this.targetY = targetY;
     this.rgb = rgb;
     this.fillColor = card.baseColor;
+    this.mixColors = null;
     this.frames = 0;
     this.burstFrames = 14;
     this.length = 55;
@@ -156,6 +157,7 @@ class CardShatter {
         rot: 0,
         spin: random(-0.2, 0.2),
         delay: random(0, 10),
+        mix: random(),
       });
     }
   }
@@ -200,7 +202,13 @@ class CardShatter {
       drawingContext.shadowBlur = 0;
       stroke(INK);
       strokeWeight(1.5);
-      fill(this.fillColor);
+      if (this.mixColors) {
+        const a = this.mixColors[0];
+        const b = this.mixColors[1];
+        fill(lerp(a[0], b[0], p.mix), lerp(a[1], b[1], p.mix), lerp(a[2], b[2], p.mix));
+      } else {
+        fill(this.fillColor);
+      }
       triangle(x0, y0, x1, y1, x2, y2);
 
       pop();
@@ -296,6 +304,174 @@ class FloatingText {
     fill(this.rgb[0], this.rgb[1], this.rgb[2], alpha);
 
     text(this.message, this.x, this.y);
+    pop();
+  }
+}
+
+// Magic swirl shuffle. Purely visual.
+// Battle start (fromPile is the deck): the cards fly to the middle of the arena,
+// orbit over a rune ring, then fly back and land on the deck with a sparkle burst.
+// Reshuffle (fromPile is the discard pile): a smaller swirl travels in an arc along
+// the bottom, from the discard pile to the deck, so it never covers the arena cards.
+class SwirlShuffle {
+  // pile: the deck the cards land on
+  // fromPile: where the cards start (the discard pile for a reshuffle); defaults to the deck
+  constructor(pile, onFinish = () => {}, fromPile = pile) {
+    this.pile = pile;
+    this.fromPile = fromPile;
+    this.onFinish = onFinish;
+    this.reshuffle = fromPile !== pile; // different start pile = mid-battle reshuffle
+    this.frames = 0;
+    this.swirlLength = 70;  // phase 1: the swirl (a bit over 1 second)
+    this.burstLength = 30;  // phase 2: sparkle burst after the cards land
+    this.cardCount = 8;     // how many card backs fly around
+    this.done = false;
+    pile.hidden = true;     // this animation draws the deck while it plays
+  }
+
+  update() {
+    this.frames++;
+
+    // The cards just landed: show the real deck again and let the game continue
+    if (this.frames === this.swirlLength) {
+      this.pile.hidden = false;
+      this.onFinish();
+    }
+
+    if (this.frames >= this.swirlLength + this.burstLength) {
+      this.done = true;
+    }
+  }
+
+  draw() {
+    if (this.frames < this.swirlLength) {
+      this.drawSwirl();
+    } else {
+      this.drawBurst();
+    }
+  }
+
+  // Phase 1: the cards orbit with a purple glow and flip, over a rune ring
+  drawSwirl() {
+    const t = this.frames / this.swirlLength; // progress: 0 → 1
+    const open = sin(t * PI);                 // 0 → 1 → 0: spread out, then back together
+
+    let cx, cy, s; // center of the circle, and scale of the whole swirl
+
+    if (this.reshuffle) {
+      // Arc along the bottom: from the discard pile to the deck, below the arena
+      const travel = t < 0.5 ? 2 * t * t : 1 - pow(-2 * t + 2, 2) / 2; // ease in and out
+      cx = lerp(this.fromPile.x, this.pile.x, travel);
+      cy = this.pile.y - sin(t * PI) * 80; // rises, then comes back down
+      s = 0.5;                             // half size, so it stays out of the way
+    } else {
+      // Battle start: fly from the deck to the middle of the arena and back
+      const home = t < 0.5 ? this.fromPile : this.pile;
+      cx = lerp(home.x, width / 2, open);
+      cy = lerp(home.y, ARENA_Y, open);
+      s = 1;
+    }
+
+    push();
+    rectMode(CENTER);
+
+    // Behind the cards
+    this.drawRuneRing(cx, cy, t, open, s);
+    this.drawFireflies(cx, cy, t, open, s);
+
+    for (let i = 0; i < this.cardCount; i++) {
+      // Each card gets its own spot on the circle, and the whole circle spins
+      const angle = (i / this.cardCount) * TWO_PI + t * TWO_PI * 1.5;
+      const x = cx + cos(angle) * 110 * s * open;
+      const y = cy + sin(angle) * 55 * s * open - i * 1.5 * (1 - open);
+
+      // Flip: 1 while stacked, spins between 1 and -1 while flying
+      const flip = 1 + (cos(t * TWO_PI * 2 + i) - 1) * open;
+      // Cards shrink a little while flying (and more in the small reshuffle swirl)
+      const size = (1 - 0.25 * open) * (this.reshuffle ? 0.7 : 1);
+
+      push();
+      translate(x, y);
+      rotate(angle * 0.2 * open);
+      scale(size * flip, size);
+
+      // Purple glow, like the energy crystals
+      drawingContext.shadowBlur = 18 * open;
+      drawingContext.shadowColor = "rgba(124, 74, 255, 0.9)";
+
+      this.pile.drawBack(i === this.cardCount - 1);
+      pop();
+    }
+
+    // In front of the cards
+    this.drawSparkles(cx, cy, t, open, s);
+    pop();
+  }
+
+  // A faint magic circle under the swirl, with rune dots circling the other way
+  drawRuneRing(cx, cy, t, open, s) {
+    noFill();
+    stroke(138, 99, 255, 200 * open);
+    strokeWeight(1.5);
+    ellipse(cx, cy + 8 * s, 300 * s, 160 * s);
+
+    drawingContext.setLineDash([3, 6]); // dashed inner ring
+    ellipse(cx, cy + 8 * s, 270 * s, 140 * s);
+    drawingContext.setLineDash([]);
+
+    noStroke();
+    fill(185, 156, 255, 230 * open);
+    for (let k = 0; k < 6; k++) {
+      const a = (k / 6) * TWO_PI - t * TWO_PI; // minus: spins the opposite way
+      circle(cx + cos(a) * 142 * s, cy + 8 * s + sin(a) * 75 * s, 5 * s + 1);
+    }
+  }
+
+  // Little lights drifting up around the swirl
+  drawFireflies(cx, cy, t, open, s) {
+    noStroke();
+    for (let k = 0; k < 10; k++) {
+      const rise = (t * 1.5 + k * 0.13) % 1; // 0 → 1, then starts over at the bottom
+      const x = cx + (-100 + (k * 29) % 200) * s + sin(t * 12 + k) * 4;
+      const y = cy + (60 - rise * 150) * s;
+      fill(255, 214, 90, 230 * (1 - rise) * open);
+      circle(x, y, 3);
+    }
+  }
+
+  // Gold and purple sparkles that twinkle around the circle
+  drawSparkles(cx, cy, t, open, s) {
+    noStroke();
+    for (let k = 0; k < 18; k++) {
+      const angle = k * 1.7 + t * 9;
+      const r = (25 + (k * 37) % 45) * s;          // fixed "random" distance per sparkle
+      const twinkle = 0.5 + 0.5 * sin(t * 20 + k);
+      const c = k % 3 === 0 ? [170, 120, 255] : [255, 214, 90]; // every 3rd is purple
+      fill(c[0], c[1], c[2], 255 * open * twinkle);
+      circle(cx + cos(angle) * r * 3, cy + sin(angle) * r * 1.5, 3 + (k % 3));
+    }
+  }
+
+  // Phase 2: a ring of sparkles flying outward from the deck after the cards land
+  drawBurst() {
+    const b = (this.frames - this.swirlLength) / this.burstLength; // 0 → 1
+    const x = this.pile.x;
+    const y = this.pile.y - 10;
+
+    push();
+    noStroke();
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * TWO_PI;
+      const d = 10 + b * 40; // distance grows: the sparkles fly outward
+      const c = k % 2 === 0 ? [255, 214, 90] : [170, 120, 255];
+      fill(c[0], c[1], c[2], 255 * (1 - b));
+      circle(x + cos(a) * d, y + sin(a) * d * 0.7, 5 * (1 - b) + 1);
+    }
+
+    noFill();
+    stroke(255, 214, 90, 130 * (1 - b));
+    strokeWeight(2);
+    ellipse(x, y, 20 + b * 80, 16 + b * 56); // expanding ring
     pop();
   }
 }
