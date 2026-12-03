@@ -247,6 +247,9 @@ function pathOpen() {
 function pathLaunchCombat(node) {
   const params = new URLSearchParams();
   params.set("pathNode", node.id);
+  if (selectedProfile) {
+    params.set("profile", selectedProfile.id);
+  }
   if (node.kind === "Boss") {
     params.set("pathBoss", "forest-boss");
     window.location.href = "combat/boss_testing/index.html?" + params;

@@ -81,6 +81,7 @@ let corruptedBearClassImage;
 let corruptedBearAbilityImages = {};
 let corruptedBearEnergy = 0;
 let pathCombatNodeId = null;
+let pathCombatProfileId = null;
 
 const CORRUPTED_BEAR_MAX_ENERGY = 3;
 const PLAYER_GUARD_ARMOR = 10;
@@ -99,6 +100,7 @@ function preload() {
 function setup() {
   const params = new URLSearchParams(window.location.search);
   pathCombatNodeId = params.get("pathNode");
+  pathCombatProfileId = params.get("profile");
 
   createCanvas(CANVAS_W, CANVAS_H);
   noCursor();
@@ -762,6 +764,9 @@ function returnToPathAfterCombat() {
   const params = new URLSearchParams();
   params.set("pathResult", "won");
   params.set("pathNode", pathCombatNodeId);
+  if (pathCombatProfileId) {
+    params.set("profile", pathCombatProfileId);
+  }
   window.location.href = "../../index.html?" + params;
 }
 
