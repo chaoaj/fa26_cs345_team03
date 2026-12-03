@@ -10,8 +10,9 @@ class PlayerSanity {
     this.w = w;
     this.h = h;
 
-    this.sanity = MAX_SANITY;
-    this.displaySanity = MAX_SANITY; // the bar slides toward the real value
+    this.maxSanity = MAX_SANITY;
+    this.sanity = this.maxSanity;
+    this.displaySanity = this.maxSanity; // the bar slides toward the real value
 
     this.hitTimer = 0;  // frames left of red flash
     this.healTimer = 0; // frames left of green flash
@@ -23,7 +24,7 @@ class PlayerSanity {
   }
 
   heal(amount) {
-    this.sanity = Math.min(MAX_SANITY, this.sanity + amount);
+    this.sanity = Math.min(this.maxSanity, this.sanity + amount);
     this.healTimer = FLASH_FRAMES;
   }
 
@@ -36,7 +37,7 @@ class PlayerSanity {
   draw() {
     const left = this.x - this.w / 2;
     const top = this.y - this.h / 2;
-    const pct = constrain(this.displaySanity / MAX_SANITY, 0, 1);
+    const pct = constrain(this.displaySanity / this.maxSanity, 0, 1);
 
     push();
 
@@ -77,7 +78,7 @@ class PlayerSanity {
     textAlign(CENTER, CENTER);
     textStyle(BOLD);
     textSize(15);
-    text(this.sanity + " / " + MAX_SANITY, this.x, this.y + 1);
+    text(this.sanity + " / " + this.maxSanity, this.x, this.y + 1);
 
     pop();
   }

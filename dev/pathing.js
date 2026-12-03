@@ -37,14 +37,16 @@ const PATH_NODES = [
         effect: {
           kind: "Buff",
           name: "Moonwell blessing",
-          detail: "+10 starting Sanity"
+          detail: "+10 starting and maximum Sanity",
+          sanityModifier: 10
         }
       },
       {
         effect: {
           kind: "Curse",
           name: "Shadow curse",
-          detail: "-5 starting Sanity"
+          detail: "-5 starting Sanity",
+          sanityModifier: -5
         }
       }
     ]
@@ -62,14 +64,16 @@ const PATH_NODES = [
         effect: {
           kind: "Buff",
           name: "Ancient blessing",
-          detail: "+5 starting Sanity"
+          detail: "+5 starting and maximum Sanity",
+          sanityModifier: 5
         }
       },
       {
         effect: {
           kind: "Curse",
           name: "Withering curse",
-          detail: "-10 starting Sanity"
+          detail: "-10 starting Sanity",
+          sanityModifier: -10
         }
       }
     ]
@@ -97,14 +101,16 @@ const PATH_NODES = [
         effect: {
           kind: "Buff",
           name: "Golden fruit",
-          detail: "+5 starting Sanity"
+          detail: "+5 starting and maximum Sanity",
+          sanityModifier: 5
         }
       },
       {
         effect: {
           kind: "Curse",
           name: "Rootbound curse",
-          detail: "-5 starting Sanity"
+          detail: "-5 starting Sanity",
+          sanityModifier: -5
         }
       }
     ]
@@ -142,6 +148,7 @@ function pathCreateRun() {
     currentNodeId: "start",
     completedNodeIds: ["start"],
     pendingNodeId: null,
+    retryNodeId: null,
     effects: []
   };
 }
@@ -168,6 +175,12 @@ function pathNormalizeRun(savedRun) {
     pendingNode &&
     currentNode &&
     pendingNode.parents.includes(currentNode.id);
+  const retryNode = pathGetNode(savedRun.retryNodeId);
+  const retryIsAvailable =
+    retryNode &&
+    currentNode &&
+    retryNode.parents.includes(currentNode.id) &&
+    !completed.includes(retryNode.id);
 
   if (!completed.includes("start")) {
     completed.unshift("start");
@@ -177,12 +190,23 @@ function pathNormalizeRun(savedRun) {
     currentNodeId: currentNodeId,
     completedNodeIds: completed,
     pendingNodeId: pendingIsAvailable ? pendingNode.id : null,
+    retryNodeId: pendingIsAvailable ? null : retryIsAvailable ? retryNode.id : null,
     effects: Array.isArray(savedRun.effects)
-      ? savedRun.effects.filter(effect =>
+      ? savedRun.effects
+        .filter(effect =>
           effect &&
+          (effect.kind === "Buff" || effect.kind === "Curse") &&
           typeof effect.name === "string" &&
           typeof effect.detail === "string"
         )
+        .map(effect => ({
+          kind: effect.kind,
+          name: effect.name,
+          detail: effect.detail,
+          sanityModifier: Number.isFinite(effect.sanityModifier)
+            ? Math.trunc(effect.sanityModifier)
+            : null
+        }))
       : []
   };
 }
@@ -213,13 +237,19 @@ function pathOpen() {
 
   const params = new URLSearchParams(window.location.search);
   const resultNode = pathGetNode(params.get("pathNode"));
-  if (
-    params.get("pathResult") === "won" &&
+  const isPendingCombatResult =
     resultNode &&
     resultNode.id === pathRun.pendingNodeId &&
-    (resultNode.kind === "Combat" || resultNode.kind === "Boss")
-  ) {
+    (resultNode.kind === "Combat" || resultNode.kind === "Boss");
+  if (isPendingCombatResult && params.get("pathResult") === "won") {
     pathResolveCurrentEncounter();
+  } else if (
+    isPendingCombatResult &&
+    ["lost", "abandoned"].includes(params.get("pathResult"))
+  ) {
+    pathRun.pendingNodeId = null;
+    pathRun.retryNodeId = resultNode.id;
+    pathPersistRun();
   }
   if (params.has("pathResult") || params.has("pathNode")) {
     const url = new URL(window.location.href);
@@ -231,10 +261,13 @@ function pathOpen() {
   if (pathRun.pendingNodeId) {
     const pendingNode = pathGetNode(pathRun.pendingNodeId);
     if (pendingNode.kind === "Combat" || pendingNode.kind === "Boss") {
-      pathLaunchCombat(pendingNode);
-      return;
+      pathRun.pendingNodeId = null;
+      pathRun.retryNodeId = pendingNode.id;
+      pathPersistRun();
+      gameState = "pathMap";
+    } else {
+      gameState = "pathEncounter";
     }
-    gameState = "pathEncounter";
   } else if (pathRun.currentNodeId === "forest-boss") {
     gameState = "pathVictory";
   } else {
@@ -252,7 +285,8 @@ function pathLaunchCombat(node) {
   }
   if (node.kind === "Boss") {
     params.set("pathBoss", "forest-boss");
-    window.location.href = "combat/boss_testing/index.html?" + params;
+    params.set("boss", "corruptedBear");
+    window.location.href = "combat/combat_testing.html?" + params;
     return;
   }
 
@@ -274,6 +308,15 @@ function pathAvailableNodes() {
   const current = pathCurrentNode();
   if (!current) {
     return [];
+  }
+
+  if (pathRun.retryNodeId) {
+    const retryNode = pathGetNode(pathRun.retryNodeId);
+    return retryNode &&
+      retryNode.parents.includes(current.id) &&
+      !pathRun.completedNodeIds.includes(retryNode.id)
+      ? [retryNode]
+      : [];
   }
 
   return PATH_NODES.filter(node =>
@@ -569,6 +612,7 @@ function pathResolveCurrentEncounter(effect) {
 
   pathRun.currentNodeId = node.id;
   pathRun.pendingNodeId = null;
+  pathRun.retryNodeId = null;
   pathPersistRun();
 
   gameState = node.kind === "Boss" ? "pathVictory" : "pathMap";
@@ -627,6 +671,7 @@ function pathMousePressed() {
     for (const node of pathAvailableNodes()) {
       if (pathPointInside(mouseX, mouseY, pathNodeBounds(node))) {
         pathRun.pendingNodeId = node.id;
+        pathRun.retryNodeId = null;
         pathPersistRun();
         if (node.kind === "Combat" || node.kind === "Boss") {
           pathLaunchCombat(node);
