@@ -77,13 +77,13 @@ function getAttackEffect(actor, target, onHit) {
   switch (group) {
     case "strike":   return new ClassStrike(actor, target, onHit);
     case "bite":     return new BiteStrike(actor, target, onHit);
-    case "dot":      return new AttackProjectile(actor, target, onHit); // later: SplashDrip
-    case "flurry":   return new AttackProjectile(actor, target, onHit); // later: Flurry
-    case "heal":     return new AttackProjectile(actor, target, onHit); // later: Bloom
-    case "armor":    return new AttackProjectile(actor, target, onHit); // later: HexBarrier
-    case "debuff":   return new AttackProjectile(actor, target, onHit); // later: RoarWave
-    case "buff":     return new AttackProjectile(actor, target, onHit); // later: PowerSurge
-    case "finisher": return new AttackProjectile(actor, target, onHit); // later: Meteor
-    default:         return new AttackProjectile(actor, target, onHit);
+    case "dot":      return new SplashDrip(actor, target, onHit);
+    case "flurry":   return new Flurry(actor, target, onHit);
+    case "heal":     return new Bloom(actor, target, onHit);
+    case "armor":    return new HexBarrier(actor, target, onHit);
+    case "debuff":   return new RoarWave(actor, target, onHit);
+    case "buff":     return new PowerSurge(actor, target, onHit);
+    case "finisher": return new Meteor(actor, target, onHit);
+    default:         return new ClassStrike(actor, target, onHit);
   }
 }

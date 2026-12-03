@@ -528,3 +528,813 @@ function drawBiteDents(cx, cy, s, alpha) {
   }
   pop();
 }
+
+// ---------- Flurry: quick repeated lunges, one slash per hit ----------
+class Flurry {
+  constructor(actor, target, onHit) {
+    this.actor = actor;
+    this.target = target;
+    this.onHit = onHit;
+    this.rgb = getClassColor();
+
+    // "10 damage twice" gets 2 hits, every other flurry card gets 3
+    this.hitCount = /twice/i.test(actor.data.effect ?? "") ? 2 : 3;
+    this.hitFrames = [];
+    for (let i = 0; i < this.hitCount; i++) {
+      this.hitFrames.push(14 + i * 10); // one hit every 10 frames
+    }
+    this.lastHit = this.hitFrames[this.hitCount - 1];
+    this.length = this.lastHit + 30;
+
+    this.frames = 0;
+    this.hits = 0;       // hits landed so far
+    this.slashes = [];   // one slash per hit
+    this.trail = [];     // recent card positions, for the afterimages
+    this.done = false;
+  }
+
+  update() {
+    this.frames++;
+    const a = this.actor;
+
+    // Dart up to the enemy for each hit, pull back in between
+    if (this.frames <= this.lastHit) {
+      const touching = this.hitFrames.some(f => f - this.frames >= 0 && f - this.frames <= 4);
+      a.targetX = lerp(a.x, this.target.x, 0.5);
+      a.targetY = this.target.y + this.target.h / 2 + a.h / 2 + (touching ? -25 : 40);
+
+      this.trail.push({ x: a.x, y: a.y });
+      if (this.trail.length > 4) this.trail.shift();
+    } else {
+      this.trail = [];
+    }
+
+    if (this.hitFrames.includes(this.frames)) {
+      this.hits++;
+      this.slashes.push({ frame: this.frames, angle: random(-0.7, 0.7) });
+
+      const isLast = this.hits === this.hitCount;
+      shakeScreen(isLast ? 7 : 3);
+      if (isLast) this.onHit(); // damage lands once, on the last hit
+    }
+
+    if (this.frames >= this.length) {
+      this.done = true;
+    }
+  }
+
+    draw() {
+    const [r, g, b] = this.rgb;
+    const tx = this.target.x;
+    const ty = this.target.y;
+
+    push();
+    rectMode(CENTER);
+    noStroke();
+
+    // Afterimages: faded copies of the card where it just was
+    for (let i = 0; i < this.trail.length; i++) {
+      const p = this.trail[i];
+      fill(r, g, b, 25 + i * 20);
+      rect(p.x, p.y, this.actor.w, this.actor.h, 10);
+    }
+
+    // One slash per hit, each fading out on its own
+    for (const s of this.slashes) {
+      const age = this.frames - s.frame;
+      const alpha = age < 10 ? 255 : map(age, 10, 22, 255, 0, true);
+      const dx = cos(s.angle) * 60;
+      const dy = sin(s.angle) * 60;
+      drawTear(tx - dx, ty - dy, tx + dx, ty + dy, 10, easeOut(age / 6), this.rgb, alpha);
+    }
+
+    // Combo counter from the second hit on
+    if (this.hits >= 2) {
+      const age = this.frames - this.slashes[this.hits - 1].frame;
+      const punch = 1 + 0.6 * max(0, 1 - age / 6); // starts big, settles
+      const alpha = this.frames < this.length - 10 ? 255 : map(this.frames, this.length - 10, this.length, 255, 0);
+      fill(255, 255, 255, alpha);
+      stroke(r, g, b, alpha);
+      strokeWeight(4);
+      textAlign(CENTER, CENTER);
+      textStyle(BOLD);
+      textSize(28 * punch);
+      text("x" + this.hits, tx + this.target.w / 2 + 30, ty - 30);
+    }
+    pop();
+  }
+
+}
+
+
+// ---------- Splash and drip: bleed and poison ----------
+const SPLASH_COLORS = {
+  bleed:  [200, 30, 55],   // blood red
+  poison: [120, 220, 60],  // toxic green
+};
+
+// Card lunges like ClassStrike, then a blob splats on the enemy and drips down.
+class SplashDrip extends ClassStrike {
+  constructor(actor, target, onHit) {
+    super(actor, target, onHit);
+    this.length = 70;  // longer, so the drips can run
+    this.isPoison = activeClassId === "bunny";
+    this.rgb = this.isPoison ? SPLASH_COLORS.poison : SPLASH_COLORS.bleed;
+
+    // Blob shape: a wobbly circle, picked once so it does not flicker
+    this.lobes = [];
+    for (let i = 0; i < 10; i++) {
+      this.lobes.push(random(0.75, 1.25));
+    }
+
+    // Drips: where they start on the card and how far they run
+    this.drips = [];
+    for (let i = 0; i < 4; i++) {
+      this.drips.push({
+        x: target.x + random(-40, 40),
+        length: random(30, 70),
+        width: random(5, 9),
+      });
+    }
+  }
+
+  // Droplets fly out in every direction; ClassStrike's update() adds gravity
+  spawnDebris() {
+    for (let i = 0; i < 16; i++) {
+      const angle = random(TWO_PI);
+      const speed = random(3, 8);
+      this.particles.push({
+        x: this.target.x,
+        y: this.target.y,
+        vx: cos(angle) * speed,
+        vy: sin(angle) * speed - 2,
+        size: random(4, 9),
+      });
+    }
+  }
+
+  draw() {
+    if (!this.hasHit) return;
+
+    const f = this.frames - this.hitFrame; // frames since impact
+    const t = f / (this.length - this.hitFrame);
+    const [r, g, b] = this.rgb;
+    const x = this.target.x;
+    const y = this.target.y;
+    const fade = t < 0.6 ? 255 : map(t, 0.6, 1, 255, 0);
+
+    push();
+    noStroke();
+
+    // The splat: grows fast, then stays as a stain
+    const size = 70 * easeOut(f / 6);
+    fill(r, g, b, fade * 0.85);
+    beginShape();
+    for (let i = 0; i < this.lobes.length; i++) {
+      const angle = i / this.lobes.length * TWO_PI;
+      curveVertex(x + cos(angle) * size * this.lobes[i] / 2, y + sin(angle) * size * this.lobes[i] / 2);
+    }
+    for (let i = 0; i < 3; i++) { // repeat the first points to close the curve smoothly
+      const angle = i / this.lobes.length * TWO_PI;
+      curveVertex(x + cos(angle) * size * this.lobes[i] / 2, y + sin(angle) * size * this.lobes[i] / 2);
+    }
+    endShape();
+
+        // The cut: an X slash for poison (Bunny), 3 claw tears for bleed (Bear, Wolf)
+    if (this.isPoison) {
+      drawTear(x - 50, y - 50, x + 50, y + 50, 10, easeOut(f / 5), this.rgb, fade);
+      drawTear(x + 50, y - 50, x - 50, y + 50, 10, easeOut((f - 3) / 5), this.rgb, fade);
+    } else {
+      for (let i = 0; i < 3; i++) {
+        const p = easeOut((f - i * 2) / 5); // one after another, 2 frames apart
+        const x1 = x - 42 + i * 26;
+        drawTear(x1, y - 55, x1 + 30, y + 55, 14, p, this.rgb, fade);
+      }
+    }
+
+    // Drips run down from the splat toward the bottom of the card
+    const run = easeOut((f - 4) / 30);
+    for (const d of this.drips) {
+      if (run <= 0) continue;
+      const bottom = y + 10 + d.length * run;
+      rect(d.x - d.width / 2, y + 10, d.width, bottom - y - 10, d.width / 2);
+      circle(d.x, bottom, d.width * 1.6); // the drop at the end
+    }
+
+    // Droplets flying out
+    for (const p of this.particles) {
+      fill(r, g, b, fade);
+      circle(p.x, p.y, p.size);
+    }
+
+    // Poison only: bubbles pop on the stain
+    if (this.isPoison) {
+      noFill();
+      stroke(200, 255, 150, fade);
+      strokeWeight(2);
+      for (let i = 0; i < 5; i++) {
+        const life = (f + i * 7) % 20 / 20; // each bubble grows and pops every 20 frames
+        circle(x - 25 + i * 12, y - 10 + (i % 2) * 18, 4 + 12 * life);
+      }
+    }
+
+    pop();
+  }
+}
+
+
+// ---------- Hex barrier: armor builds over the player's sanity bar ----------
+class HexBarrier {
+  constructor(actor, target, onHit) {
+    this.actor = actor;
+    this.onHit = onHit;
+    this.rgb = getClassColor();
+    this.bar = playerSanity; // the armor protects the player, not the enemy
+
+    this.frames = 0;
+    this.hitFrame = 22;  // shield complete: armor is applied here
+    this.length = 60;
+    this.done = false;
+
+    // Honeycomb of hexagons in an oval over the sanity bar.
+    // Each cell gets a delay, so the shield ripples out from the center.
+    this.radius = 13;
+    this.cells = [];
+    const cx = this.bar.x;
+    const cy = this.bar.y - 10;           // a bit above the bar, clear of the hand
+    const rx = this.bar.w / 2 + 30;
+    const ry = 40;
+    const colW = sqrt(3) * this.radius;   // distance between columns
+    const rowH = 1.5 * this.radius;       // distance between rows
+    for (let row = -3; row <= 3; row++) {
+      for (let col = -14; col <= 14; col++) {
+        const x = cx + col * colW + (row % 2 !== 0 ? colW / 2 : 0);
+        const y = cy + row * rowH;
+        const d = sq((x - cx) / rx) + sq((y - cy) / ry);
+        if (d <= 1 && y <= this.bar.y + this.bar.h / 2) {
+          this.cells.push({ x, y, delay: sqrt(d) * 14 });
+        }
+      }
+    }
+  }
+
+  update() {
+    this.frames++;
+
+    if (this.frames === this.hitFrame) {
+      const before = player.armor ?? 0;
+      this.onHit(); // armor, discard, end turn
+      const gained = (player.armor ?? 0) - before;
+      if (gained > 0) {
+        effects.push(new FloatingText("+" + gained + " Armor", this.bar.x, this.bar.y - 55, this.rgb, 26));
+      }
+      shakeScreen(3);
+    }
+
+    if (this.frames >= this.length) {
+      this.done = true;
+    }
+  }
+
+    draw() {
+    const f = this.frames;
+    const [r, g, b] = this.rgb;
+    const fade = f < 40 ? 255 : map(f, 40, this.length, 255, 0);
+    const flash = f >= this.hitFrame ? max(0, 1 - (f - this.hitFrame) / 10) : 0; // burst at completion
+
+    push();
+    blendMode(ADD);
+
+    // The card glows while it charges the shield
+    if (f < this.hitFrame) {
+      noStroke();
+      fill(r, g, b, 120 * (f / this.hitFrame));
+      rectMode(CENTER);
+      rect(this.actor.x, this.actor.y, this.actor.w + 16, this.actor.h + 16, 12);
+    }
+
+    // The hexagons, each popping in after its delay
+    stroke(r, g, b, fade);
+    strokeWeight(2);
+    for (const c of this.cells) {
+      const grow = easeOut((f - c.delay) / 6);
+      if (grow <= 0) continue;
+      const size = this.radius * grow * 0.92;
+      fill(r, g, b, (30 + 60 * flash) * fade / 255);
+      beginShape();
+      for (let k = 0; k < 6; k++) {
+        const angle = PI / 6 + k * PI / 3; // pointy-top hexagon
+        vertex(c.x + cos(angle) * size, c.y + sin(angle) * size);
+      }
+      endShape(CLOSE);
+    }
+
+    blendMode(BLEND);
+    pop();
+  }
+}
+
+
+// ---------- Bloom: petals spiral up and a flower opens over the sanity bar ----------
+const BLOOM_PETAL = [255, 170, 205];  // soft pink
+const BLOOM_LEAF = [140, 230, 120];   // healing green
+
+class Bloom {
+  constructor(actor, target, onHit) {
+    this.actor = actor;
+    this.onHit = onHit;
+    this.bar = playerSanity; // healing goes to the player
+
+    this.frames = 0;
+    this.hitFrame = 24;  // flower opens: the heal is applied here
+    this.length = 64;
+    this.done = false;
+
+    // Where the flower opens: just above the middle of the bar
+    this.fx = this.bar.x;
+    this.fy = this.bar.y - 40;
+
+    // Petals start along the bar and spiral in toward the flower
+    this.petals = [];
+    for (let i = 0; i < 16; i++) {
+      this.petals.push({
+        sx: this.bar.x + random(-this.bar.w / 2, this.bar.w / 2),
+        sy: this.bar.y + random(-8, 8),
+        spin: random(1.5, 3) * (i % 2 === 0 ? 1 : -1), // half spin each way
+        delay: random(0, 8),
+        drift: random(-1.5, 1.5), // sideways float after the bloom
+      });
+    }
+  }
+
+  update() {
+    this.frames++;
+
+    if (this.frames === this.hitFrame) {
+      const before = player.sanity;
+      this.onHit(); // heal, discard, end turn
+      const healed = player.sanity - before;
+      if (healed > 0) {
+        effects.push(new FloatingText("+" + healed + " Sanity", this.fx, this.fy - 30, BLOOM_LEAF, 26));
+      }
+    }
+
+    if (this.frames >= this.length) {
+      this.done = true;
+    }
+  }
+
+    draw() {
+    const f = this.frames;
+    const fade = f < 44 ? 255 : map(f, 44, this.length, 255, 0);
+
+    push();
+    noStroke();
+
+    // The card glows green while the petals gather
+    if (f < this.hitFrame) {
+      blendMode(ADD);
+      fill(BLOOM_LEAF[0], BLOOM_LEAF[1], BLOOM_LEAF[2], 110 * (f / this.hitFrame));
+      rectMode(CENTER);
+      rect(this.actor.x, this.actor.y, this.actor.w + 16, this.actor.h + 16, 12);
+      blendMode(BLEND);
+    }
+
+    // Petals: spiral in until the bloom, then float up and away
+    for (const p of this.petals) {
+      if (f < p.delay) continue;
+      const t = constrain((f - p.delay) / (this.hitFrame - p.delay), 0, 1);
+      const angle = p.spin * (1 - t) * TWO_PI;     // unwinds as it arrives
+      const radius = (1 - t) * 50;
+      let x = lerp(p.sx, this.fx, t) + cos(angle) * radius;
+      let y = lerp(p.sy, this.fy, t) + sin(angle) * radius * 0.5;
+      if (f > this.hitFrame) {                     // after the bloom: drift up
+        const after = f - this.hitFrame;
+        x += p.drift * after;
+        y -= after * 1.2;
+      }
+      drawPetal(x, y, angle + f * 0.1, 1.4, fade);
+    }
+
+    // The flower opens at the hit frame
+    if (f >= this.hitFrame) {
+      const open = easeOut((f - this.hitFrame) / 8);
+      for (let k = 0; k < 6; k++) {
+        const a = k * TWO_PI / 6 - HALF_PI;
+        drawPetal(this.fx + cos(a) * 20 * open, this.fy + sin(a) * 20 * open, a + HALF_PI, 2.4 * open, fade);
+      }
+      fill(255, 230, 130, fade);                   // golden center
+      circle(this.fx, this.fy, 18 * open);
+
+      // Green ring bursting out
+      const ring = (f - this.hitFrame) / 16;
+      if (ring < 1) {
+        blendMode(ADD);
+        noFill();
+        stroke(BLOOM_LEAF[0], BLOOM_LEAF[1], BLOOM_LEAF[2], 200 * (1 - ring));
+        strokeWeight(3);
+        ellipse(this.fx, this.fy + 20, 80 + 420 * ring, 30 + 60 * ring);
+        blendMode(BLEND);
+      }
+    }
+    pop();
+  }
+}
+
+
+// One petal: a pink teardrop pointing along `angle`, scaled by `s`
+function drawPetal(x, y, angle, s, alpha) {
+  push();
+  translate(x, y);
+  rotate(angle);
+  noStroke();
+  fill(BLOOM_PETAL[0], BLOOM_PETAL[1], BLOOM_PETAL[2], alpha);
+  ellipse(0, -6 * s, 10 * s, 16 * s);
+  fill(255, 225, 240, alpha * 0.8);
+  ellipse(0, -7 * s, 4 * s, 8 * s);              // light center line
+  pop();
+}
+
+// ---------- Power surge: the card powers up, and damage cards fire a bolt ----------
+const SURGE_WORDS = { bear: "Fury", owl: "Insight", bunny: "Combo", wolf: "Packmate" };
+
+class PowerSurge {
+  constructor(actor, target, onHit) {
+    this.actor = actor;
+    this.target = target;
+    this.onHit = onHit;
+    this.rgb = getClassColor();
+    this.dealsDamage = /damage/i.test(actor.data.effect ?? ""); // e.g. "15 damage; gain 25% Insight"
+
+    this.frames = 0;
+    this.surgeFrame = 18;                         // power peaks: ring blast + word
+    this.hitFrame = this.dealsDamage ? 28 : 18;   // bolt lands (pure buffs apply at the peak)
+    this.length = this.hitFrame + 34;
+
+    this.startY = actor.y;
+    this.flames = [];
+    this.done = false;
+  }
+
+  update() {
+    this.frames++;
+    const f = this.frames;
+    const a = this.actor;
+
+    // Lift the card a little while it charges
+    if (f < this.surgeFrame) {
+      a.targetY = this.startY - 12;
+    }
+
+    // New flames rise from the bottom of the card until the peak
+    if (f <= this.surgeFrame) {
+      for (let i = 0; i < 2; i++) {
+        this.flames.push({
+          x: a.x + random(-a.w / 2, a.w / 2),
+          y: a.y + a.h / 2,
+          vy: random(-3.5, -1.5),
+          size: random(8, 16),
+          life: 1,
+        });
+      }
+    }
+    for (const fl of this.flames) {
+      fl.y += fl.vy;
+      fl.x += sin((f + fl.y) * 0.2) * 0.6; // flicker side to side
+      fl.life -= 0.04;
+    }
+    this.flames = this.flames.filter(fl => fl.life > 0);
+
+    if (f === this.surgeFrame) {
+      shakeScreen(3);
+    }
+
+    // Apply the card, then say exactly what it changed
+    if (f === this.hitFrame) {
+      if (this.dealsDamage) shakeScreen(6);
+      const before = buffSnapshot();
+      this.onHit(); // damage or buff, discard, end turn
+      const lines = describeBuffChange(before, buffSnapshot());
+      if (lines.length === 0) lines.push((SURGE_WORDS[activeClassId] ?? "Power") + " up!");
+      lines.forEach((line, i) => {
+        effects.push(new FloatingText(line, a.x, a.y - a.h / 2 - 10 - i * 28, this.rgb, 22));
+      });
+    }
+
+    if (f >= this.length) {
+      this.done = true;
+    }
+  }
+
+  draw() {
+    const f = this.frames;
+    const a = this.actor;
+    const [r, g, b] = this.rgb;
+
+    push();
+    blendMode(ADD);
+    noStroke();
+
+    // Aura around the card while it charges
+    if (f <= this.hitFrame) {
+      const charge = min(1, f / this.surgeFrame);
+      rectMode(CENTER);
+      fill(r, g, b, 90 * charge);
+      rect(a.x, a.y, a.w + 20 * charge, a.h + 20 * charge, 14);
+    }
+
+    // Flames
+    for (const fl of this.flames) {
+      fill(r, g, b, 180 * fl.life);
+      ellipse(fl.x, fl.y, fl.size * fl.life, fl.size * 1.7 * fl.life);
+      fill(255, 255, 255, 160 * fl.life);
+      ellipse(fl.x, fl.y, fl.size * 0.35 * fl.life, fl.size * 0.6 * fl.life);
+    }
+
+    // Ring blast at the peak
+    const ring = (f - this.surgeFrame) / 14;
+    if (ring >= 0 && ring < 1) {
+      noFill();
+      stroke(r, g, b, 230 * (1 - ring));
+      strokeWeight(5 * (1 - ring) + 1);
+      circle(a.x, a.y, 60 + 220 * ring);
+      noStroke();
+    }
+
+    // Damage cards: a bolt flies from the card to the enemy
+    if (this.dealsDamage && f >= this.surgeFrame) {
+      const p = easeOut((f - this.surgeFrame) / (this.hitFrame - this.surgeFrame));
+      const hx = lerp(a.x, this.target.x, p);
+      const hy = lerp(a.y - a.h / 2, this.target.y, p);
+      if (f <= this.hitFrame) {
+        stroke(r, g, b, 200);
+        strokeWeight(8);
+        line(a.x, a.y - a.h / 2, hx, hy);       // trail
+        stroke(255, 255, 255, 230);
+        strokeWeight(3);
+        line(lerp(a.x, hx, 0.5), lerp(a.y - a.h / 2, hy, 0.5), hx, hy); // hot core
+        noStroke();
+        fill(255, 255, 255, 255);
+        circle(hx, hy, 16);                      // bolt head
+      } else {
+        const t = (f - this.hitFrame) / 20;      // impact glow on the enemy
+        if (t < 1) {
+          fill(r, g, b, 200 * (1 - t));
+          circle(this.target.x, this.target.y, 50 + 120 * t);
+        }
+      }
+    }
+
+    blendMode(BLEND);
+    pop();
+  }
+}
+
+
+// ---------- Meteor: finishers call down a fireball onto the enemy ----------
+class Meteor {
+  constructor(actor, target, onHit) {
+    this.actor = actor;
+    this.target = target;
+    this.onHit = onHit;
+    this.rgb = getClassColor();
+
+    this.frames = 0;
+    this.launchFrame = 8;  // the meteor appears at the top of the screen
+    this.hitFrame = 28;    // impact: damage happens here
+    this.length = 72;
+    this.done = false;
+
+    this.startY = actor.y;
+    this.sx = target.x + 220;  // comes in from the top right
+    this.sy = -60;
+    this.trail = [];
+    this.embers = [];
+  }
+
+  // Where the meteor is right now (speeds up as it falls)
+  head() {
+    const t = constrain((this.frames - this.launchFrame) / (this.hitFrame - this.launchFrame), 0, 1);
+    return { x: lerp(this.sx, this.target.x, t * t), y: lerp(this.sy, this.target.y, t * t) };
+  }
+
+  update() {
+    this.frames++;
+    const f = this.frames;
+
+    // The card rises while it calls the meteor down
+    if (f < this.hitFrame) {
+      this.actor.targetY = this.startY - 20;
+    }
+
+    if (f >= this.launchFrame && f < this.hitFrame) {
+      this.trail.push(this.head());
+      if (this.trail.length > 10) this.trail.shift();
+    }
+
+    if (f === this.hitFrame) {
+      this.trail = [];
+      shakeScreen(11);
+      for (let i = 0; i < 26; i++) {
+        const angle = random(PI, TWO_PI);          // burst mostly upward
+        const speed = random(3, 9);
+        this.embers.push({ x: this.target.x, y: this.target.y + 30, vx: cos(angle) * speed, vy: sin(angle) * speed, size: random(4, 9) });
+      }
+      this.onHit(); // damage, discard, end turn
+    }
+
+    for (const e of this.embers) {
+      e.x += e.vx;
+      e.y += e.vy;
+      e.vy += 0.3;   // gravity
+      e.vx *= 0.97;
+    }
+
+    if (f >= this.length) {
+      this.done = true;
+    }
+  }
+
+  draw() {
+    const f = this.frames;
+    const [r, g, b] = this.rgb;
+    const tx = this.target.x;
+    const ty = this.target.y;
+
+    push();
+    blendMode(ADD);
+    noStroke();
+
+    // The card glows while it calls the meteor
+    if (f < this.hitFrame) {
+      rectMode(CENTER);
+      fill(r, g, b, 100 * min(1, f / this.launchFrame));
+      rect(this.actor.x, this.actor.y, this.actor.w + 18, this.actor.h + 18, 14);
+    }
+
+    // The falling meteor: a fading trail and a hot head
+    if (f >= this.launchFrame && f < this.hitFrame) {
+      for (let i = 0; i < this.trail.length; i++) {
+        const p = this.trail[i];
+        const k = (i + 1) / this.trail.length;    // 0 = oldest, 1 = newest
+        fill(r, g, b, 150 * k);
+        circle(p.x, p.y, 34 * k);
+      }
+      const h = this.head();
+      fill(r, g, b, 200);
+      circle(h.x, h.y, 44);
+      fill(255, 255, 255, 255);
+      circle(h.x, h.y, 22);
+    }
+
+    // Impact: white flash, two shockwave rings, embers
+    if (f >= this.hitFrame) {
+      const t = (f - this.hitFrame) / (this.length - this.hitFrame);
+
+      const flash = max(0, 1 - (f - this.hitFrame) / 6);
+      if (flash > 0) {
+        blendMode(BLEND);
+        fill(255, 255, 255, 170 * flash);
+        rect(0, 0, width, height);
+        blendMode(ADD);
+      }
+
+      fill(r, g, b, 200 * (1 - t));
+      circle(tx, ty, 80 + 120 * t);
+
+      noFill();
+      for (const delay of [0, 0.12]) {
+        const k = constrain((t - delay) / 0.5, 0, 1);
+        if (k <= 0 || k >= 1) continue;
+        stroke(255, 255, 255, 230 * (1 - k));
+        strokeWeight(8 * (1 - k) + 1);
+        ellipse(tx, ty + 30, 60 + 420 * k, 20 + 120 * k);
+      }
+      noStroke();
+
+      for (const e of this.embers) {
+        fill(r, g, b, 255 * (1 - t));
+        circle(e.x, e.y, e.size);
+        fill(255, 255, 255, 200 * (1 - t));
+        circle(e.x, e.y, e.size * 0.4);
+      }
+    }
+
+    blendMode(BLEND);
+    pop();
+  }
+}
+
+// ---------- Roar wave: debuffs send sound rings that make the enemy flinch ----------
+class RoarWave {
+  constructor(actor, target, onHit) {
+    this.actor = actor;
+    this.target = target;
+    this.onHit = onHit;
+    this.rgb = getClassColor();
+
+    this.frames = 0;
+    this.waveFrames = [4, 10, 16];  // when each ring leaves the card
+    this.travel = 12;               // frames for a ring to reach the enemy
+    this.hitFrame = 16 + 12;        // the last ring arrives: debuff applied
+    this.length = 64;
+    this.done = false;
+  }
+
+  update() {
+    this.frames++;
+    const f = this.frames;
+
+    if (this.waveFrames.includes(f)) {
+      shakeScreen(2);
+    }
+
+    if (f === this.hitFrame) {
+      this.target.y -= 18; // flinch: the enemy jumps back, then slides home on its own
+      shakeScreen(5);
+      effects.push(new FloatingText("Weakened!", this.target.x, this.target.y - this.target.h / 2 - 12, [200, 170, 255], 24));
+      this.onHit(); // damage and debuff, discard, end turn
+    }
+
+    if (f >= this.length) {
+      this.done = true;
+    }
+  }
+
+  draw() {
+    const f = this.frames;
+    const [r, g, b] = this.rgb;
+    const a = this.actor;
+    const fromY = a.y - a.h / 2;
+    const toY = this.target.y + this.target.h / 2;
+
+    push();
+    blendMode(ADD);
+    noFill();
+
+    // The card pulses while it roars
+    if (f < this.hitFrame) {
+      noStroke();
+      fill(r, g, b, 60 + 50 * sin(f * 0.8));
+      rectMode(CENTER);
+      rect(a.x, a.y, a.w + 14, a.h + 14, 12);
+      noFill();
+    }
+
+    // Sound rings: arcs that grow as they travel up to the enemy
+    for (const start of this.waveFrames) {
+      const t = (f - start) / this.travel;
+      if (t < 0 || t > 1.3) continue;
+      const y = lerp(fromY, toY, min(t, 1));
+      const w = lerp(80, 260, min(t, 1));
+      stroke(r, g, b, 230 * (1 - max(0, t - 0.7) / 0.6));
+      strokeWeight(5);
+      arc(lerp(a.x, this.target.x, min(t, 1)), y + 30, w, 70, PI + 0.3, TWO_PI - 0.3);
+    }
+
+    // Dark weakness swirl on the enemy after the hit
+    if (f >= this.hitFrame) {
+      const t = (f - this.hitFrame) / (this.length - this.hitFrame);
+      blendMode(BLEND);
+      noStroke();
+      fill(60, 30, 90, 140 * (1 - t));
+      circle(this.target.x, this.target.y, 90 + 60 * t);
+      stroke(200, 170, 255, 220 * (1 - t));
+      strokeWeight(3);
+      noFill();
+      for (let k = 0; k < 3; k++) {
+        const ang = f * 0.15 + k * TWO_PI / 3;
+        arc(this.target.x, this.target.y, 70 + 20 * k, 70 + 20 * k, ang, ang + 1.4);
+      }
+    }
+
+    blendMode(BLEND);
+    pop();
+  }
+}
+
+
+// ---------- Buff info: what a card just changed, in plain words ----------
+
+// The player's stored class buffs right now
+function buffSnapshot() {
+  return {
+    insight: player.insight ?? 0,
+    packmate: player.packmateChance ?? 0,
+    packmateDamage: player.packmateDamage ?? 0,
+    nextBonus: player.nextAttackBonus ?? 0,
+    fury: player.furyAttacks ?? 0,
+  };
+}
+
+// Short popup lines describing the change between two snapshots
+function describeBuffChange(before, after) {
+  const lines = [];
+  if (after.insight > before.insight) lines.push("+" + (after.insight - before.insight) + "% Insight");
+  if (after.insight < before.insight) lines.push("Insight used!");
+  if (after.packmate > before.packmate) lines.push("+" + (after.packmate - before.packmate) + "% Packmate chance");
+  if (after.packmateDamage > before.packmateDamage) lines.push("+" + (after.packmateDamage - before.packmateDamage) + " Packmate damage");
+  if (after.nextBonus > before.nextBonus) lines.push("Next attack +" + (after.nextBonus - before.nextBonus) + " damage");
+  if (after.fury > before.fury) lines.push("Next " + after.fury + " attacks +50%");
+  return lines;
+}

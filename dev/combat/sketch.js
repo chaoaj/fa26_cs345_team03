@@ -69,6 +69,7 @@ let energyLayer;
 let classInfo = null;
 let player = null;
 let activeClassId = null;
+let battleLog = [];
 
 function setup() {
   createCanvas(CANVAS_W, CANVAS_H);
@@ -150,6 +151,7 @@ function startBattle() {
   board = [];
   hand = [];
   effects = [];
+  battleLog = [];
 
 
   // The piles sit in the bottom corners, on either side of the hand
@@ -314,6 +316,7 @@ function draw() {
   updateArenaHover();
 
   drawTurnText();
+  drawStatusPanels();
 
   const lockedOn = aimingCard && enemy.contains(mouseX, mouseY);
 
@@ -520,6 +523,7 @@ function performAttack(actor) {
 
   effects.push(getAttackEffect(actor, target, () => {
     const sanityBefore = target.sanity;
+    const before = captureState();
 
     if (actor.side === "player") {
       useCardAbility(actor);
@@ -528,6 +532,15 @@ function performAttack(actor) {
     }
 
     const damage = sanityBefore - target.sanity;
+
+    if (actor.side === "player") {
+      logEvent(actor.name + ": " + describeResult(before), GOLD);
+    } else {
+      const blocked = before.armor - (player.armor ?? 0);
+      let line = damage > 0 ? "Enemy hit you for " + damage : "Enemy attacked, no damage";
+      if (blocked > 0) line += " (" + blocked + " blocked)";
+      logEvent(line, ENEMY_LOG_COLOR);
+    }
 
     if (damage > 0) {
       effects.push(new FloatingText(
@@ -579,7 +592,9 @@ function startEnemyTurn() {
 
 function enemyHeal() {
   effects.push(new HealBurst(enemy, () => {
+    const before = enemy.sanity;
     enemy.heal(HEAL_AMOUNT);
+    logEvent("Enemy healed: " + (enemy.sanity - before), ENEMY_LOG_COLOR);
     endTurn();
   }));
 }
@@ -599,6 +614,8 @@ function tickBleed(target) {
 function endRound() {
   const enemyBefore = enemy.sanity;
   const playerBefore = player.sanity;
+  const enemySource = statusSource(enemy); // named before the stacks tick down
+  const playerSource = statusSource(player);
 
   // The enemy takes its status damage first, then the player
   tickBleed(enemy);
@@ -613,7 +630,18 @@ function endRound() {
 
   showStatusDamage(enemy, enemyBefore - enemy.sanity);
   showStatusDamage(playerSanity, playerBefore - player.sanity);
+
+  if (enemyBefore > enemy.sanity) logEvent("Enemy took " + (enemyBefore - enemy.sanity) + " from " + enemySource, STATUS_LOG_COLOR);
+  if (playerBefore > player.sanity) logEvent("You took " + (playerBefore - player.sanity) + " from " + playerSource, STATUS_LOG_COLOR);
   syncPlayerBar();
+}
+
+// "bleed", "poison" or "bleed + poison", for the log
+function statusSource(target) {
+  const kinds = [];
+  if ((target.bleed ?? 0) > 0) kinds.push("bleed");
+  if ((target.poison ?? 0) > 0) kinds.push("poison");
+  return kinds.join(" + ") || "status";
 }
 
 // Green damage number + flash for damage from status effects
@@ -717,6 +745,7 @@ function mousePressed() {
   // End Turn button
   for (const b of buttons) {
     if (b.contains(mouseX, mouseY) && canUseButtons()) {
+      logEvent("You ended your turn", CREAM);
       endTurn();
       return;
     }
@@ -1191,12 +1220,14 @@ function playEnergyCard(card) {
   busy = true;
 
   const shatter = new CardShatter(card, target.x, target.y, [100, 220, 255], () => {
+    const before = captureState();
     player.energy = Math.min(player.energy + card.data.energyProvided, MAX_ENERGY);
     if (activeClassId === "bunny") {
       bunnyRecordEnergyCard(player);
     }
 
     applyEnergyEffect(card.data.effect);
+    logEvent(card.name + ": " + describeResult(before), ENERGY_LOG_COLOR);
 
     tutorialEvent("playEnergy");
 
@@ -1207,4 +1238,211 @@ function playEnergyCard(card) {
   });
   shatter.mixColors = ENERGY_SHARD_COLORS;
   effects.push(shatter);
+}
+
+// ---------- Status panels and battle log (top-left) ----------
+
+const NERF_COLOR = [255, 120, 150];        // nerf panel header and border
+const ENEMY_LOG_COLOR = [255, 140, 140];
+const STATUS_LOG_COLOR = [150, 230, 90];
+const ENERGY_LOG_COLOR = [120, 210, 255];
+const LOG_SIZE = 5;                         // how many events are shown
+
+// Adds a line to the battle log, keeping only the newest few
+function logEvent(text, rgb) {
+  battleLog.push({ text, rgb });
+  if (battleLog.length > LOG_SIZE) battleLog.shift();
+}
+
+// The enemy's debuffs right now
+function nerfSnapshot() {
+  return {
+    bleed: enemy.bleed ?? 0,
+    poison: enemy.poison ?? 0,
+    multiplier: enemy.nextAttackMultiplier ?? 1,
+    reduction: enemy.nextAttackReduction ?? 0,
+  };
+}
+
+// Everything a card can change, taken before it is used
+function captureState() {
+  return {
+    enemySanity: enemy.sanity,
+    sanity: player.sanity,
+    armor: player.armor ?? 0,
+    energy: player.energy,
+    buffs: buffSnapshot(),
+    nerfs: nerfSnapshot(),
+  };
+}
+
+// Short summary of what changed since `before`, e.g. "15 dmg, +25% Insight"
+function describeResult(before) {
+  const parts = [];
+  const dealt = before.enemySanity - enemy.sanity;
+  const healed = player.sanity - before.sanity;
+  const armor = (player.armor ?? 0) - before.armor;
+  const energy = player.energy - before.energy;
+  const nerfs = nerfSnapshot();
+
+  if (dealt > 0) parts.push(dealt + " dmg");
+  if (healed > 0) parts.push("+" + healed + " sanity");
+  if (armor > 0) parts.push("+" + armor + " armor");
+  if (energy > 0) parts.push("+" + energy + " energy");
+  parts.push(...describeBuffChange(before.buffs, buffSnapshot()));
+  if (nerfs.bleed > before.nerfs.bleed) parts.push("+" + (nerfs.bleed - before.nerfs.bleed) + " bleed");
+  if (nerfs.poison > before.nerfs.poison) parts.push("+" + (nerfs.poison - before.nerfs.poison) + " poison");
+  if (nerfs.multiplier < before.nerfs.multiplier) parts.push("enemy weakened");
+  if (nerfs.reduction > before.nerfs.reduction) parts.push("enemy blunted");
+
+  return parts.length > 0 ? parts.join(", ") : "no effect";
+}
+
+// Rows for the buff panel: your stored class buffs
+function getBuffRows() {
+  const rows = [];
+
+  const insight = player.insight ?? 0;
+  if (insight > 0) {
+    rows.push({ title: "Insight " + insight + "%", detail: "next big attack x" + (1 + insight / 100).toFixed(2) });
+  }
+
+  const pack = player.packmateChance ?? 0;
+  if (pack > 0) {
+    const sure = floor(pack / 100); // guaranteed extra hits
+    const extra = pack % 100;       // chance of one more
+    const parts = [];
+    if (sure > 0) parts.push(sure + " sure hit" + (sure > 1 ? "s" : ""));
+    if (extra > 0) parts.push(extra + "% chance");
+    if (player.packmateDamage) parts.push("+" + player.packmateDamage + " dmg");
+    rows.push({ title: "Packmate " + pack + "%", detail: parts.join(", ") });
+  }
+
+  if ((player.nextAttackBonus ?? 0) > 0) {
+    rows.push({ title: "Charged", detail: "next attack +" + player.nextAttackBonus + " dmg" });
+  }
+  if ((player.furyAttacks ?? 0) > 0) {
+    rows.push({ title: "Fury", detail: "next " + player.furyAttacks + " attacks +50%" });
+  }
+  return rows;
+}
+
+// Rows for the nerf panel: debuffs on the enemy
+function getNerfRows() {
+  const n = nerfSnapshot();
+  const rows = [];
+  if (n.bleed > 0) rows.push({ title: "Bleed " + n.bleed, detail: n.bleed + " dmg next round" });
+  if (n.poison > 0) rows.push({ title: "Poison " + n.poison, detail: n.poison + " dmg at round end" });
+  if (n.multiplier < 1) rows.push({ title: "Weakened", detail: "next attack -" + round((1 - n.multiplier) * 100) + "%" });
+  if (n.reduction > 0) rows.push({ title: "Blunted", detail: "next attack -" + n.reduction + " dmg" });
+  return rows;
+}
+
+// Buffs and nerfs side by side under the turn text, the log under both
+function drawStatusPanels() {
+  if (!player || !enemy || gameOverMessage) return; // Restart Battle uses this spot
+
+  const top = 45;
+  let x = 20;
+  let bottom = top;
+
+  const buffs = getBuffRows();
+  if (buffs.length > 0) {
+    const box = drawStatusBox("BUFFS", buffs, x, top, GOLD);
+    x += box.w + 8;
+    bottom = max(bottom, top + box.h);
+  }
+
+  const nerfs = getNerfRows();
+  if (nerfs.length > 0) {
+    const box = drawStatusBox("ENEMY NERFS", nerfs, x, top, NERF_COLOR);
+    bottom = max(bottom, top + box.h);
+  }
+
+  drawBattleLog(20, bottom === top ? top : bottom + 8);
+}
+
+// A small dark panel with a colored header and a bold title + faded detail per row.
+// Returns its size so the next panel can sit beside or below it.
+function drawStatusBox(header, rows, x, y, rgb) {
+  push();
+  textFont("Georgia");
+
+  // Width fits the longest line
+  textStyle(BOLD);
+  textSize(11);
+  let w = textWidth(header);
+  textStyle(NORMAL);
+  for (const r of rows) w = max(w, textWidth(r.detail));
+  textStyle(BOLD);
+  textSize(13);
+  for (const r of rows) w = max(w, textWidth(r.title));
+  w += 20;
+
+  const rowH = 30;
+  const h = 24 + rows.length * rowH;
+
+  fill(32, 18, 42, 215);
+  stroke(rgb[0], rgb[1], rgb[2], 200);
+  strokeWeight(1.5);
+  rect(x, y, w, h, 8);
+
+  noStroke();
+  textAlign(LEFT, TOP);
+  fill(rgb);
+  textSize(11);
+  text(header, x + 10, y + 7);
+
+  for (let i = 0; i < rows.length; i++) {
+    const ry = y + 22 + i * rowH;
+    fill(CREAM);
+    textStyle(BOLD);
+    textSize(13);
+    text(rows[i].title, x + 10, ry);
+    fill(CREAM[0], CREAM[1], CREAM[2], 170);
+    textStyle(NORMAL);
+    textSize(11);
+    text(rows[i].detail, x + 10, ry + 15);
+  }
+  pop();
+
+  return { w, h };
+}
+
+// The last few events, newest at the bottom; older lines fade
+function drawBattleLog(x, y) {
+  if (battleLog.length === 0) return;
+
+  push();
+  textFont("Georgia");
+  textSize(12);
+  textStyle(NORMAL);
+  let w = 0;
+  for (const e of battleLog) w = max(w, textWidth(e.text));
+  w = max(w + 20, 160);
+
+  const lineH = 16;
+  const h = 26 + battleLog.length * lineH;
+
+  fill(32, 18, 42, 230);
+  stroke(CREAM[0], CREAM[1], CREAM[2], 130);
+  strokeWeight(1.5);
+  rect(x, y, w, h, 8);
+
+  noStroke();
+  textAlign(LEFT, TOP);
+  fill(CREAM);
+  textStyle(BOLD);
+  textSize(11);
+  text("LOG", x + 10, y + 7);
+  textSize(12);
+
+  textStyle(NORMAL);
+  for (let i = 0; i < battleLog.length; i++) {
+    const e = battleLog[i];
+    const age = battleLog.length - 1 - i;        // 0 = newest
+    fill(e.rgb[0], e.rgb[1], e.rgb[2], max(150, 255 - age * 25));
+    text(e.text, x + 10, y + 23 + i * lineH);
+  }
+  pop();
 }
