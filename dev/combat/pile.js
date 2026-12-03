@@ -18,6 +18,7 @@ class Pile {
     this.faceDown = faceDown; // true = deck (card backs), false = discard (card fronts)
     this.count = 0;           // how many cards are in the pile
     this.showCount = true;    // draw the number badge on the corner?
+    this.hidden = false;
   }
 
   draw() {

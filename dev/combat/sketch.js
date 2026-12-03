@@ -142,8 +142,16 @@ function startBattle() {
   discardPile.showCount = false;
   discard = [];
   buildDeck();
-  cardsToDeal = START_HAND_SIZE;
   dealTimer = 0;
+
+  if (tutorialMode) {
+    cardsToDeal = START_HAND_SIZE;
+  } else {
+    cardsToDeal = 0;
+    effects.push(new SwirlShuffle(deckPile, () => {
+      cardsToDeal = START_HAND_SIZE;
+    }));
+  }
 
   selectedCard = null;
   draggedCard = null;
@@ -226,10 +234,23 @@ function drawCard() {
     if (discard.length === 0) {
       return;
     }
+    // Reshuffle: the discard pile becomes the new deck
     deck = discard;
     discard = [];
     shuffle(deck, true);
+
+    // The used cards fly from the discard pile to the deck,
+    // and the new card is drawn once they land
+    effects.push(new SwirlShuffle(deckPile, () => takeTopCard(), discardPile));
+    return;
   }
+
+  takeTopCard();
+}
+
+// Moves the top card of the deck into your hand
+function takeTopCard() {
+  if (deck.length === 0) return; // nothing left (another draw got there first)
 
   const card = deck.pop();
   card.x = deckPile.x;
@@ -279,8 +300,8 @@ function draw() {
   dealCards();
   deckPile.count = deck.length;
   discardPile.count = discard.length;
-  deckPile.draw();
-  discardPile.draw();
+  if (!deckPile.hidden) deckPile.draw();      // hidden while the shuffle swirl draws it
+  if (!discardPile.hidden) discardPile.draw();
 
   for (const card of board) {
     card.update();
