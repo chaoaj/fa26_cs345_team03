@@ -28,7 +28,7 @@ const MM_BUTTONS = [
   },
   {
     label: "Tutorial",
-    link: "combat/combat_testing.html?tutorial&from=menu"
+    link: "combat/combat_testing.html?tutorial"
   },
   {
     label: "Achievements",
@@ -330,7 +330,8 @@ function mmMousePressed() {
       MM_BUTTONS[i];
 
     if (item.link) {
-      window.location.href = item.link;
+      const profile = selectedProfile ? "&profile=" + selectedProfile.id : "";
+      window.location.href = item.link + profile;
       return false;
     }
 

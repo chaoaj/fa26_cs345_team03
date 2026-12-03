@@ -112,6 +112,11 @@ function loadProfileFromUrl() {
 
   loadProfiles();
   selectedProfile = profiles.find(p => p && p.id === profileId) ?? null;
+
+  const menuLink = document.getElementById("mainMenuLink");
+  if (menuLink && selectedProfile) {
+    menuLink.href = "../index.html?profile=" + selectedProfile.id;
+  }
 }
 
 function getActiveClassId() {

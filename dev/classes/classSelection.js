@@ -301,7 +301,7 @@ function csDrawDone() {
 // Handle clicks on this screen.
 function csMousePressed() {
 
-   if (csStoryOpen >= 0) {
+  if (csStoryOpen >= 0) {
     const sb = csStoryBox();
     if (!csInside(mouseX, mouseY, sb.x, sb.y, sb.w, sb.h)) {
       csStoryOpen = -1;
@@ -319,9 +319,10 @@ function csMousePressed() {
       return false;
     }
 
-    // Continue Adventure: start a battle with this profile
+    // Continue Adventure: the tutorial first if this profile has not seen it, otherwise a battle
     if (csStartsBattle) {
-      window.location.href = "combat/combat_testing.html?profile=" + selectedProfile.id;
+      const tutorial = selectedProfile.tutorialSeen ? "" : "tutorial&";
+      window.location.href = "combat/combat_testing.html?" + tutorial + "profile=" + selectedProfile.id;
       return false;
     }
 

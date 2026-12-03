@@ -43,31 +43,33 @@ function setupTutorial() {
     tutNextButton.w = 90;
 }
 
+// Start the scripted tutorial battle
+function startTutorial() {
+  tutorialMode = true;
+  tutorialStep = 0;
+  tutorialDone = new Set();
+  startBattle();
+}
+
 function wantsTutorial() {
   return new URLSearchParams(window.location.search).has("tutorial");
 }
 
-function cameFromMenu() {
-  return new URLSearchParams(window.location.search).get("from") === "menu";
-}
-
-function startTutorial() {
-    tutorialMode = true;
-    tutorialStep = 0;
-    tutorialDone = new Set();
-    startBattle();
-}
-
-// Leave the tutorial: back to the main game if opened from the menu,
-// otherwise continue into a normal battle (test page)
+// Leave the tutorial (Continue or Skip): remember it was seen, then start a normal battle
 function finishTutorial() {
-  if (cameFromMenu()) {
-    window.location.href = "../index.html";
+  markTutorialSeen();
+  tutorialMode = false;
+  startBattle();
+}
+
+// Saves on the profile that the tutorial was seen, so it does not auto-start again
+function markTutorialSeen() {
+  if (!selectedProfile) {
     return;
   }
 
-  tutorialMode = false;
-  startBattle();
+  selectedProfile.tutorialSeen = true;
+  saveProfiles();
 }
 
 function currentTutorialStep() {
