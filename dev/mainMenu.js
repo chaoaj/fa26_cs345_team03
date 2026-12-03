@@ -15,7 +15,7 @@ let mmParticles = [];
 const MM_BUTTONS = [
   {
     label: "Continue Adventure",
-    state: "classSelection"
+    state: "pathMap"
   },
   {
     label: "Deck Builder",
@@ -340,6 +340,11 @@ function mmMousePressed() {
     // -----------------------------------------
     // OTHER MAIN MENU BUTTONS
     // -----------------------------------------
+
+    if (item.state === "pathMap") {
+      pathOpen();
+      return false;
+    }
 
     gameState = item.state;
 

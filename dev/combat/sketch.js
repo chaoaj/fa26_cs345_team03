@@ -58,8 +58,23 @@ let aimingCard = null;                      // arena card currently pulling the 
 
 let energy = 0;
 let energyLayer;
+let pathCombatNodeId = null;
+let pathCombatEnemies = ["Enemy"];
+let pathCombatEnemyIndex = 0;
 
 function setup() {
+  const params = new URLSearchParams(window.location.search);
+  pathCombatNodeId = params.get("pathNode");
+  if (pathCombatNodeId) {
+    const enemyParam = params.get("enemies");
+    const enemies = enemyParam ? JSON.parse(enemyParam) : null;
+    if (!Array.isArray(enemies) || enemies.length === 0 ||
+        enemies.some(name => typeof name !== "string" || !name.trim())) {
+      throw new TypeError("Path combat requires a non-empty list of enemy names.");
+    }
+    pathCombatEnemies = enemies;
+  }
+
   createCanvas(CANVAS_W, CANVAS_H);
   noCursor();
   textFont("Georgia"); // storybook-style font
@@ -89,9 +104,8 @@ function setup() {
 
 // Set everything up for a fresh battle (also used by Restart Battle)
 function startBattle() {
-  enemy = new Card("Enemy", width / 2, ENEMY_Y, color(38, 18, 52), BOARD_W, BOARD_H);
-  enemy.side = "enemy";
-  enemy.isShadow = true; // dark body with glowing eyes
+  pathCombatEnemyIndex = 0;
+  enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
 
   enemyAI = new EnemyAI({healThreshold: ENEMY_HEAL_THRESHOLD});
 
@@ -119,6 +133,20 @@ function startBattle() {
   gameOverMessage = null;
   currentTurn = null;
 
+}
+
+function createPathCombatEnemy(name) {
+  const combatEnemy = new Card(
+    name,
+    width / 2,
+    ENEMY_Y,
+    color(38, 18, 52),
+    BOARD_W,
+    BOARD_H
+  );
+  combatEnemy.side = "enemy";
+  combatEnemy.isShadow = true;
+  return combatEnemy;
 }
 
 function makeCard (name, type) {
@@ -248,6 +276,9 @@ function draw() {
     pop();
 
     restartButton.draw(true);
+    if (pathCombatNodeId && enemy.sanity <= 0 && playerSanity.sanity > 0) {
+      drawPathReturnButton();
+    }
   }
 
   if (aimingCard) {
@@ -387,7 +418,14 @@ function enemyHeal() {
 // Checks for a winner, then passes the turn to the other side
 function endTurn() {
   if (enemy.sanity <= 0) {
-    gameOverMessage = "Enemy went insane! You win.";
+    if (pathCombatNodeId && pathCombatEnemyIndex + 1 < pathCombatEnemies.length) {
+      pathCombatEnemyIndex++;
+      enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
+    } else {
+      gameOverMessage = pathCombatNodeId
+        ? "The encounter is defeated! You win."
+        : "Enemy went insane! You win.";
+    }
   } else if (playerSanity.sanity <= 0) {
     gameOverMessage = "You lost your mind... Returning to checkpoint.";
   }
@@ -400,9 +438,33 @@ function endTurn() {
   busy = false;
 
   // The enemy acts on its own...
-  if (currentTurn === "enemy" && !gameOverMessage) {
+  if (currentTurn === "enemy" && !gameOverMessage && enemy.sanity > 0) {
     startEnemyTurn();
   }
+}
+
+function drawPathReturnButton() {
+  const hovered = mouseX >= 200 && mouseX <= 380 &&
+    mouseY >= 45 && mouseY <= 85;
+  push();
+  stroke(hovered ? "#ffe0a0" : "#a779bb");
+  strokeWeight(hovered ? 2 : 1.3);
+  fill(hovered ? "#654122" : "#21162e");
+  rect(200, 45, 180, 40, 8);
+  noStroke();
+  fill("#fff1bf");
+  textAlign(CENTER, CENTER);
+  textStyle(BOLD);
+  textSize(13);
+  text("RETURN TO PATH", 290, 65);
+  pop();
+}
+
+function returnToPathAfterCombat() {
+  const params = new URLSearchParams();
+  params.set("pathResult", "won");
+  params.set("pathNode", pathCombatNodeId);
+  window.location.href = "../index.html?" + params;
 }
 
 function drawTurnText() {
@@ -428,6 +490,18 @@ function drawTurnText() {
 // ---------- Mouse ----------
 
 function mousePressed() {
+  if (
+    pathCombatNodeId &&
+    gameOverMessage &&
+    enemy.sanity <= 0 &&
+    playerSanity.sanity > 0 &&
+    mouseX >= 200 && mouseX <= 380 &&
+    mouseY >= 45 && mouseY <= 85
+  ) {
+    returnToPathAfterCombat();
+    return;
+  }
+
   if (gameOverMessage && restartButton.contains(mouseX, mouseY)) {
     startBattle();
     return;

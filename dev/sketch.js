@@ -123,6 +123,18 @@ function draw() {
       csDraw();
       break;
 
+    case "pathMap":
+      pathDrawMap();
+      break;
+
+    case "pathEncounter":
+      pathDrawEncounter();
+      break;
+
+    case "pathVictory":
+      pathDrawVictory();
+      break;
+
     default:
       console.warn("Unknown game state:", gameState);
       gameState = "startup";
@@ -206,6 +218,19 @@ function keyPressed() {
     return false;
   }
 
+  if (
+    gameState === "pathMap" ||
+    gameState === "pathEncounter" ||
+    gameState === "pathVictory"
+  ) {
+    if (gameState === "pathEncounter") {
+      pathCancelEncounter();
+    } else {
+      gameState = "mainMenu";
+    }
+    return false;
+  }
+
   return true;
 }
 
@@ -233,6 +258,11 @@ function mousePressed() {
 
     case "classSelection":
       return csMousePressed();
+
+    case "pathMap":
+    case "pathEncounter":
+    case "pathVictory":
+      return pathMousePressed();
 
     default:
       return false;
