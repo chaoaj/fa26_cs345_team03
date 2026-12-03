@@ -39,6 +39,7 @@ let buttons = [];         // heal button
 let effects = [];         // animations currently playing
 let currentTurn = null;   // "player", "enemy", or null before the first card is played
 let busy = false;         // true while an animation plays; blocks clicks
+let shakeAmount = 0;      // how hard the screen is shaking right now (pixels) 
 let gameOverMessage = null;
 let restartButton;
 let arena;                // the drop zone for your cards
@@ -279,7 +280,19 @@ function discardCard(card) {
   layoutBoard();
 }
 
+function shakeScreen(amount) {
+  shakeAmount = max(shakeAmount, amount);
+}
+
 function draw() {
+  push(); // everything until the matching pop() can shake
+  if (shakeAmount > 0.5) {
+    translate(random(-shakeAmount, shakeAmount), random(-shakeAmount, shakeAmount));
+    shakeAmount *= 0.85; // fade out a bit each frame
+  } else {
+    shakeAmount = 0;
+  }
+
   drawBackground(); // forest scene + fireflies
   updateHover();
   updateArenaHover();
@@ -333,6 +346,7 @@ function draw() {
     e.draw();
   }
   effects = effects.filter((e) => !e.done);
+  pop();
 
   if (gameOverMessage) {
     push();
@@ -488,7 +502,7 @@ function performAttack(actor) {
   }
   busy = true;
 
-  effects.push(new AttackProjectile(actor, target, () => {
+  effects.push(getAttackEffect(actor, target, () => {
     const sanityBefore = target.sanity;
 
     if (actor.side === "player") {
