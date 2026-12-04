@@ -80,6 +80,10 @@ let bossEnergyDeck = [];
 let bossEnergyDiscard = [];
 let battleLog = [];
 
+function preload() {
+  preloadBossBackgrounds();
+}
+
 function setup() {
   const params = new URLSearchParams(window.location.search);
   const bossId = params.get("boss") ||
@@ -412,7 +416,7 @@ function draw() {
     shakeAmount = 0;
   }
 
-  drawBackground(); // forest scene + fireflies
+  drawBackground(activeBoss ? activeBoss.id : null);
   updateHover();
   updateArenaHover();
 
@@ -422,6 +426,17 @@ function draw() {
   const lockedOn = aimingCard && enemy.contains(mouseX, mouseY);
 
   enemy.update();
+
+  // Separate boss cards from their environment.
+  if (activeBoss) {
+    drawingContext.save();
+    drawingContext.shadowColor = "rgba(0, 0, 0, 0.95)";
+    drawingContext.shadowBlur = 24;
+    drawingContext.shadowOffsetX = 0;
+    drawingContext.shadowOffsetY = 4;
+    enemy.draw();
+    drawingContext.restore();
+  }
 
   if (lockedOn) {
     drawCardGlow(enemy, [255, 70, 210]);
