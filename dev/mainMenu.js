@@ -326,9 +326,7 @@ function mmMousePressed() {
       continue;
     }
 
-    if (buttonClickSound && buttonClickSound.isLoaded()) {
-      buttonClickSound.play();
-    }
+    playButtonSound();
 
     const item =
       MM_BUTTONS[i];
