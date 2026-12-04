@@ -1,0 +1,217 @@
+/**
+ * WHIMSY & WOE
+ * Background Music Manager
+ *
+ * Handles soundtrack selection, looping,
+ * volume, mute and fade transitions.
+ */
+
+const MusicManager = (() => {
+  const baseURL = new URL(
+    "../assets/music/",
+    document.currentScript.src
+  );
+
+  const STORAGE_KEY = "ww_music_settings_v1";
+
+  const tracks = {
+    mainMenu: "main-menu.mp3",
+    deckBuilder: "deck-builder.mp3",
+    adventure: "adventure.mp3"
+
+    // Sprint 5: Add regional boss tracks here.
+  };
+
+  const screenTracks = {
+    startup: "mainMenu",
+    profileSelection: "mainMenu",
+    loading: "mainMenu",
+    mainMenu: "mainMenu",
+    classSelection: "mainMenu",
+    deckBuilder: "deckBuilder",
+    pathMap: "adventure",
+    pathEncounter: "adventure",
+    pathVictory: "adventure",
+    combat: "adventure"
+  };
+
+  const audio = new Audio();
+
+  audio.loop = true;
+  audio.preload = "auto";
+  audio.volume = 0;
+
+  let volume = 0.35;
+  let muted = false;
+  let unlocked = false;
+
+  let currentTrack = null;
+  let requestedTrack = null;
+  let transitioning = false;
+  let fadeTimer = null;
+
+  // Restore saved preferences.
+  try {
+    const saved = JSON.parse(
+      localStorage.getItem(STORAGE_KEY)
+    );
+
+    if (saved) {
+      if (typeof saved.volume === "number") {
+        volume = Math.max(
+          0, Math.min(1, saved.volume)
+        );
+      }
+
+      muted = saved.muted === true;
+    }
+  } catch (error) {
+    console.warn("Music settings unavailable.");
+  }
+
+  function saveSettings() {
+    try {
+      localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify({ volume, muted })
+      );
+    } catch (error) {
+      console.warn("Could not save music settings.");
+    }
+  }
+
+  function targetVolume() {
+    return muted ? 0 : volume;
+  }
+
+  function fadeTo(target, duration, callback) {
+    clearInterval(fadeTimer);
+
+    const initial = audio.volume;
+    const started = performance.now();
+
+    fadeTimer = setInterval(() => {
+      const progress = Math.min(
+        (performance.now() - started) / duration,
+        1
+      );
+
+      audio.volume = Math.max(0, Math.min(
+        1,
+        initial + (target - initial) * progress
+      ));
+
+      if (progress >= 1) {
+        clearInterval(fadeTimer);
+        fadeTimer = null;
+
+        if (callback) callback();
+      }
+    }, 25);
+  }
+
+  function updateTrack() {
+    if (!unlocked || transitioning) return;
+    if (!requestedTrack) return;
+    if (currentTrack === requestedTrack) return;
+
+    transitioning = true;
+
+    function startNextTrack() {
+      audio.pause();
+
+      currentTrack = requestedTrack;
+
+      audio.src = new URL(
+        tracks[currentTrack],
+        baseURL
+      ).href;
+
+      audio.volume = 0;
+
+      audio.play().then(() => {
+        fadeTo(targetVolume(), 700, () => {
+          transitioning = false;
+          audio.volume = targetVolume();
+          updateTrack();
+        });
+      }).catch(error => {
+        console.warn("Music playback unavailable:", error);
+        currentTrack = null;
+        transitioning = false;
+        unlocked = false;
+      });
+    }
+
+    if (currentTrack && !audio.paused) {
+      fadeTo(0, 500, startNextTrack);
+    } else {
+      startNextTrack();
+    }
+  }
+
+  function play(track) {
+    if (!tracks[track]) return;
+
+    requestedTrack = track;
+    updateTrack();
+  }
+
+  function update(screen) {
+    const track = screenTracks[screen];
+
+    if (track && track !== requestedTrack) {
+      play(track);
+    }
+  }
+
+  // Browser audio requires player interaction.
+  function unlock() {
+    if (unlocked) return;
+
+    unlocked = true;
+    updateTrack();
+  }
+
+  document.addEventListener(
+    "click", unlock, true
+  );
+
+  document.addEventListener(
+    "keydown", unlock, true
+  );
+
+  function setVolume(value) {
+    const number = Number(value);
+
+    if (!Number.isFinite(number)) return;
+
+    volume = Math.max(0, Math.min(1, number));
+
+    if (!transitioning) {
+      audio.volume = targetVolume();
+    }
+
+    saveSettings();
+  }
+
+  function setMuted(value) {
+    muted = Boolean(value);
+
+    if (!transitioning) {
+      audio.volume = targetVolume();
+    }
+
+    saveSettings();
+  }
+
+  return {
+    play,
+    update,
+    setVolume,
+    setMuted,
+    getVolume: () => volume,
+    isMuted: () => muted,
+    getCurrentTrack: () => currentTrack
+  };
+})();

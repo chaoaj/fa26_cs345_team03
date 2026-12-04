@@ -28,6 +28,11 @@ let profileReturnState = "startup";
 let forestBackground;
 let mmBackground;
 
+// Sounds
+let buttonClickSound;
+let cardFlipSound;
+let damageSound;
+
 // =====================================================
 // PROFILE NAVIGATION
 // =====================================================
@@ -69,10 +74,10 @@ function preload() {
     "assets/main-menu-background.png"
   );
 
-  //Class selection button sound
-  buttonClickSound = loadSound(
-    "assets/sounds/button.click.wav"
-  );
+  // Sounds
+  buttonClickSound = loadSound("assets/sounds/button.click.wav");
+  //cardFlipSound = loadSound("assets/sounds/card_flipping.wav");
+  damageSound = loadSound("assets/sounds/damage.wav");
 
   // Deck builder artwork.
   dbPreload();
@@ -107,6 +112,8 @@ function setup() {
 // =====================================================
 
 function draw() {
+  MusicManager.update(gameState);
+
   switch (gameState) {
     case "startup":
       drawStartupScreen();
@@ -333,4 +340,22 @@ function keyTyped() {
   }
 
   return true;
+}
+
+function playCardFlipSound() {
+  if (cardFlipSound && cardFlipSound.isLoaded()) {
+    cardFlipSound.play();
+  }
+}
+
+function playButtonSound() {
+  if (buttonClickSound && buttonClickSound.isLoaded()) {
+    buttonClickSound.play();
+  }
+}
+
+function playDamageSound() {
+  if (damageSound && damageSound.isLoaded()) {
+    damageSound.play();
+  }
 }

@@ -74,13 +74,20 @@ let classInfo = null;
 let player = null;
 let activeClassId = null;
 let activeBoss = null;
+let activeMinion = null;
 let bossCombatDeck = [];
 let bossCombatDiscard = [];
 let bossEnergyDeck = [];
 let bossEnergyDiscard = [];
 let battleLog = [];
 
+function preload() {
+  preloadBossBackgrounds();
+}
+
 function setup() {
+  MusicManager.update("combat");
+
   const params = new URLSearchParams(window.location.search);
   const pathBossParam = params.get("pathBoss");
   const bossId = params.get("boss") ||
@@ -96,6 +103,16 @@ function setup() {
     pathBossParam === params.get("pathNode")
     ? pathBossParam
     : null;
+  const minionId = params.get("minion");
+
+  activeMinion = minionId && !activeBoss
+    ? getMinionDefinition(minionId)
+    : null;
+
+  if (minionId && !activeMinion) {
+    throw new TypeError("Invalid minion selection: " + minionId);
+  }
+
   pathCombatNodeId = (pathBossNodeId || activeBoss)
     ? null
     : params.get("pathNode");
@@ -297,6 +314,15 @@ function createPathCombatEnemy(spec) {
   );
   combatEnemy.side = "enemy";
   combatEnemy.isShadow = true;
+
+  if (activeMinion) {
+    combatEnemy.name = activeMinion.name;
+    combatEnemy.maxSanity = activeMinion.maxSanity;
+    combatEnemy.sanity = activeMinion.maxSanity;
+    combatEnemy.displaySanity = activeMinion.maxSanity;
+    combatEnemy.img = getCardImage(activeMinion.portrait);
+  }
+
   resetBossDecks(null);
   return combatEnemy;
 }
@@ -469,7 +495,9 @@ function draw() {
     shakeAmount = 0;
   }
 
-  drawBackground(); // forest scene + fireflies
+  drawBackground(
+    activeBoss ? activeBoss.id : activeMinion?.bossId ?? null
+  );
   updateHover();
   updateArenaHover();
 
@@ -479,6 +507,17 @@ function draw() {
   const lockedOn = aimingCard && enemy.contains(mouseX, mouseY);
 
   enemy.update();
+
+  // Separate enemy cards from their environment.
+  if (activeBoss || activeMinion) {
+    drawingContext.save();
+    drawingContext.shadowColor = "rgba(0, 0, 0, 0.95)";
+    drawingContext.shadowBlur = 24;
+    drawingContext.shadowOffsetX = 0;
+    drawingContext.shadowOffsetY = 4;
+    enemy.draw();
+    drawingContext.restore();
+  }
 
   if (lockedOn) {
     drawCardGlow(enemy, [255, 70, 210]);
@@ -719,7 +758,7 @@ function performAttack(actor) {
     if (actor.side === "player") {
       useCardAbility(actor);
     } else {
-      hitPlayer(ATTACK_DAMAGE);
+      hitPlayer(activeMinion ? activeMinion.damage : ATTACK_DAMAGE);
     }
 
     const damage = sanityBefore - target.sanity;
@@ -777,6 +816,11 @@ function startEnemyTurn() {
       performBossTurn();
       return;
     }
+    if (activeMinion) {
+      performAttack(enemy);
+      return;
+    }
+
     const action = enemyAI.chooseAction(enemy.sanity, MAX_SANITY);
     if (action === "heal") {
       enemyHeal();

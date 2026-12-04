@@ -88,8 +88,52 @@ function makeBackground() {
 }
 
 // Draw the pre-made background, then the moving fireflies. Call this first in draw().
-function drawBackground() {
-  image(bgLayer, 0, 0);
+// Loaded artwork for each boss environment.
+const bossBackgroundImages = {};
+
+function preloadBossBackgrounds() {
+  for (const boss of BOSS_TESTING_BOSSES) {
+    if (!boss.background) continue;
+
+    loadImage(
+      "../" + boss.background,
+      img => {
+        bossBackgroundImages[boss.id] = img;
+      },
+      () => {
+        console.warn("Could not load background:", boss.background);
+      }
+    );
+  }
+}
+
+// Render artwork while preserving its original proportions.
+function drawBossBackgroundImage(img) {
+  const scale = Math.max(width / img.width, height / img.height);
+  const imageWidth = img.width * scale;
+  const imageHeight = img.height * scale;
+
+  push();
+  imageMode(CORNER);
+  noTint();
+  image(
+    img,
+    (width - imageWidth) / 2,
+    (height - imageHeight) / 2,
+    imageWidth,
+    imageHeight
+  );
+  pop();
+}
+
+function drawBackground(bossId = null) {
+  const artwork = bossBackgroundImages[bossId];
+
+  if (artwork) {
+    drawBossBackgroundImage(artwork);
+  } else {
+    image(bgLayer, 0, 0);
+  }
 
   push();
   noStroke();
