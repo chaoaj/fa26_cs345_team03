@@ -86,6 +86,8 @@ function preload() {
 }
 
 function setup() {
+  MusicManager.update("combat");
+
   const params = new URLSearchParams(window.location.search);
   const bossId = params.get("boss") ||
     (params.get("pathBoss") === "forest-boss" ? "corruptedBear" : null);

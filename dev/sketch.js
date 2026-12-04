@@ -107,6 +107,8 @@ function setup() {
 // =====================================================
 
 function draw() {
+  MusicManager.update(gameState);
+
   switch (gameState) {
     case "startup":
       drawStartupScreen();
