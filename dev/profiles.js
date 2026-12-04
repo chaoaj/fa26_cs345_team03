@@ -114,6 +114,39 @@ function createProfile(slot, name) {
   return true;
 }
 
+function getPathSanityModifiers(profile = selectedProfile) {
+  const effects = profile?.paths?.branchingPath?.effects;
+  const modifiers = {
+    startingSanity: 0,
+    maxSanityBonus: 0
+  };
+  if (!Array.isArray(effects)) {
+    return modifiers;
+  }
+
+  for (const effect of effects) {
+    if (!effect || (effect.kind !== "Buff" && effect.kind !== "Curse")) {
+      continue;
+    }
+
+    const detailMatch = typeof effect.detail === "string"
+      ? effect.detail.match(/([+-]\d+)\s+starting sanity/i)
+      : null;
+    const amount = Number.isFinite(effect.sanityModifier)
+      ? Math.trunc(effect.sanityModifier)
+      : detailMatch
+        ? Number(detailMatch[1])
+        : 0;
+
+    modifiers.startingSanity += amount;
+    if (effect.kind === "Buff" && amount > 0) {
+      modifiers.maxSanityBonus += amount;
+    }
+  }
+
+  return modifiers;
+}
+
 // =====================================================
 // DELETE PROFILE DATA
 // =====================================================

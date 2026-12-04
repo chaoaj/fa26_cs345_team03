@@ -39,7 +39,7 @@ let buttons = [];         // End Turn button
 let effects = [];         // animations currently playing
 let currentTurn = null;   // "player", "enemy", or null before the first card is played
 let busy = false;         // true while an animation plays; blocks clicks
-let shakeAmount = 0;      // how hard the screen is shaking right now (pixels) 
+let shakeAmount = 0;      // how hard the screen is shaking right now (pixels)
 let gameOverMessage = null;
 let restartButton;
 let arena;                // the drop zone for your cards
@@ -65,13 +65,63 @@ let hoveredArenaCard = null;                // arena card under the mouse that c
 let aimingCard = null;                      // arena card currently pulling the attack arrow
 
 let energyLayer;
+let pathCombatNodeId = null;
+let pathBossNodeId = null;
+let pathCombatEnemies = ["Enemy"];
+let pathCombatEnemyIndex = 0;
 
 let classInfo = null;
 let player = null;
 let activeClassId = null;
+let activeBoss = null;
+let activeMinion = null;
+let bossCombatDeck = [];
+let bossCombatDiscard = [];
+let bossEnergyDeck = [];
+let bossEnergyDiscard = [];
 let battleLog = [];
 
+function preload() {
+  preloadBossBackgrounds();
+}
+
 function setup() {
+  MusicManager.update("combat");
+
+  const params = new URLSearchParams(window.location.search);
+  const bossId = params.get("boss") ||
+    (params.get("pathBoss") === "forest-boss" ? "corruptedBear" : null);
+  activeBoss = bossId
+    ? BOSS_TESTING_BOSSES.find(boss => boss.id === bossId)
+    : null;
+  if (bossId && !activeBoss) {
+    throw new TypeError("Unknown boss selection: " + bossId);
+  }
+
+  pathBossNodeId = activeBoss && params.get("pathBoss") === "forest-boss"
+    ? params.get("pathNode")
+    : null;
+  const minionId = params.get("minion");
+
+  activeMinion = minionId && !activeBoss
+    ? getMinionDefinition(minionId)
+    : null;
+
+  if (minionId && !activeMinion) {
+    throw new TypeError("Invalid minion selection: " + minionId);
+  }
+
+  pathCombatNodeId = activeBoss ? null : params.get("pathNode");
+  if (pathCombatNodeId) {
+    const enemyParam = params.get("enemies");
+    const enemies = enemyParam ? JSON.parse(enemyParam) : null;
+    if (!Array.isArray(enemies) || enemies.length === 0 ||
+        enemies.some(name => typeof name !== "string" || !name.trim())) {
+      throw new TypeError("Path combat requires a non-empty list of enemy names.");
+    }
+    pathCombatEnemies = enemies;
+  }
+
   createCanvas(CANVAS_W, CANVAS_H);
   noCursor();
   textFont("Georgia"); // storybook-style font
@@ -108,16 +158,32 @@ function setup() {
 
 // Restores the profile passed in the URL (?profile=id) so its class and deck load
 function loadProfileFromUrl() {
-  const profileId = new URLSearchParams(window.location.search).get("profile");
-  if (!profileId || typeof loadProfiles !== "function") return;
-
-  loadProfiles();
-  selectedProfile = profiles.find(p => p && p.id === profileId) ?? null;
+  const params = new URLSearchParams(window.location.search);
+  const profileId = params.get("profile");
+  if (profileId && typeof loadProfiles === "function") {
+    loadProfiles();
+    selectedProfile = profiles.find(p => p && p.id === profileId) ?? null;
+  }
 
   const menuLink = document.getElementById("mainMenuLink");
-  if (menuLink && selectedProfile) {
-    menuLink.href = "../index.html?profile=" + selectedProfile.id;
+  if (!menuLink) return;
+
+  const menuParams = new URLSearchParams();
+  if (selectedProfile) {
+    menuParams.set("profile", selectedProfile.id);
   }
+
+  const pathNodeId = pathBossNodeId || pathCombatNodeId;
+  if (pathNodeId) {
+    menuParams.set("pathResult", "abandoned");
+    menuParams.set("pathNode", pathNodeId);
+    menuLink.textContent = "Run from Battle";
+  } else {
+    menuLink.textContent = "Main Menu";
+  }
+
+  const query = menuParams.toString();
+  menuLink.href = "../index.html" + (query ? "?" + query : "");
 }
 
 function getActiveClassId() {
@@ -130,29 +196,67 @@ function getActiveClassId() {
 
 // Set everything up for a fresh battle (also used by Restart Battle)
 function startBattle() {
+  pathCombatEnemyIndex = 0;
+  if (activeBoss) {
+    const bossCharacter = activeBoss.createCharacter();
+    enemy = new Card(
+      bossCharacter.name,
+      width / 2,
+      ENEMY_Y,
+      color(38, 18, 52),
+      BOARD_W,
+      BOARD_H
+    );
+    Object.assign(enemy, bossCharacter);
+    enemy.displaySanity = enemy.sanity;
+    enemy.side = "enemy";
+    enemy.isShadow = true;
+    enemy.img = getCardImage(activeBoss.portrait);
+    bossCombatDeck = enemy.combatDeck.slice();
+    bossEnergyDeck = enemy.energyDeck.slice();
+    shuffle(bossCombatDeck, true);
+    shuffle(bossEnergyDeck, true);
+    bossCombatDiscard = [];
+    bossEnergyDiscard = [];
+  } else {
+    enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
+    bossCombatDeck = [];
+    bossEnergyDeck = [];
+    bossCombatDiscard = [];
+    bossEnergyDiscard = [];
+  }
 
   activeClassId = tutorialMode ? "bear" : getActiveClassId();
   classInfo = getClass(activeClassId);
   player = classInfo ? createCharacter(activeClassId) : null;
-
-  enemy = new Card("Enemy", width / 2, ENEMY_Y, color(38, 18, 52), BOARD_W, BOARD_H);
-  enemy.side = "enemy";
-  enemy.isShadow = true; // dark body with glowing eyes
+  if (player && (pathCombatNodeId || pathBossNodeId)) {
+    const modifiers = getPathSanityModifiers();
+    player.maxSanity = Math.max(
+      1,
+      (player.maxSanity ?? MAX_SANITY) + modifiers.maxSanityBonus
+    );
+    player.sanity = Math.max(
+      0,
+      Math.min(player.maxSanity, player.sanity + modifiers.startingSanity)
+    );
+  }
 
   if (tutorialMode) {
     enemy.sanity = TUTORIAL_ENEMY_SANITY;
     enemy.displaySanity = TUTORIAL_ENEMY_SANITY;
   }
 
-  enemyAI = new EnemyAI({healThreshold: ENEMY_HEAL_THRESHOLD});
+  enemyAI = activeBoss ? null : new EnemyAI({healThreshold: ENEMY_HEAL_THRESHOLD});
 
   playerSanity = new PlayerSanity(width / 2, SANITY_BAR_Y, 480, 26);
+  playerSanity.maxSanity = player ? player.maxSanity : MAX_SANITY;
+  playerSanity.sanity = player ? player.sanity : MAX_SANITY;
+  playerSanity.displaySanity = playerSanity.sanity;
 
   board = [];
   hand = [];
   effects = [];
   battleLog = [];
-
 
   // The piles sit in the bottom corners, on either side of the hand
   deckPile = new Pile("Deck", width - 55, HAND_Y, true);
@@ -178,6 +282,29 @@ function startBattle() {
   gameOverMessage = classInfo ? null : "This class isn't available yet.";
   currentTurn = null;
 
+}
+
+function createPathCombatEnemy(name) {
+  const combatEnemy = new Card(
+    name,
+    width / 2,
+    ENEMY_Y,
+    color(38, 18, 52),
+    BOARD_W,
+    BOARD_H
+  );
+  combatEnemy.side = "enemy";
+  combatEnemy.isShadow = true;
+
+  if (activeMinion) {
+    combatEnemy.name = activeMinion.name;
+    combatEnemy.maxSanity = activeMinion.maxSanity;
+    combatEnemy.sanity = activeMinion.maxSanity;
+    combatEnemy.displaySanity = activeMinion.maxSanity;
+    combatEnemy.img = getCardImage(activeMinion.portrait);
+  }
+
+  return combatEnemy;
 }
 
 function getCardImage(path) {
@@ -223,7 +350,7 @@ function getBattleDeck() {
 
 function buildDeck() {
   deck = [];
-  
+
   if (!classInfo) return;
 
   const battleDeck = getBattleDeck();
@@ -311,7 +438,9 @@ function draw() {
     shakeAmount = 0;
   }
 
-  drawBackground(); // forest scene + fireflies
+  drawBackground(
+    activeBoss ? activeBoss.id : activeMinion?.bossId ?? null
+  );
   updateHover();
   updateArenaHover();
 
@@ -321,6 +450,17 @@ function draw() {
   const lockedOn = aimingCard && enemy.contains(mouseX, mouseY);
 
   enemy.update();
+
+  // Separate enemy cards from their environment.
+  if (activeBoss || activeMinion) {
+    drawingContext.save();
+    drawingContext.shadowColor = "rgba(0, 0, 0, 0.95)";
+    drawingContext.shadowBlur = 24;
+    drawingContext.shadowOffsetX = 0;
+    drawingContext.shadowOffsetY = 4;
+    enemy.draw();
+    drawingContext.restore();
+  }
 
   if (lockedOn) {
     drawCardGlow(enemy, [255, 70, 210]);
@@ -379,6 +519,12 @@ function draw() {
     pop();
 
     if (!tutorialMode) restartButton.draw(true);
+    if (
+      (pathCombatNodeId || pathBossNodeId) &&
+      (enemy.sanity <= 0 || player.sanity <= 0)
+    ) {
+      drawPathReturnButton();
+    }
   }
 
   if (aimingCard) {
@@ -479,6 +625,25 @@ function getBunnyContext(card) {
   return {combo, overcharge};
 }
 
+function resolveBossIncomingAttack(damage) {
+  if (!activeBoss || !activeBoss.receiveAttack || damage <= 0) {
+    if (activeBoss && activeBoss.canReceiveDirectAttack &&
+        !activeBoss.canReceiveDirectAttack(enemy)) {
+      return 0;
+    }
+    return damage;
+  }
+
+  const result = activeBoss.receiveAttack(enemy, player, damage);
+  if (typeof result === "number") {
+    return result;
+  }
+  if (result && typeof result.remainingDamage === "number") {
+    return result.remainingDamage;
+  }
+  return damage;
+}
+
 function useCardAbility(card) {
   const ability = getCombatAbilityFunction(activeClassId, card.data.id);
 
@@ -495,6 +660,14 @@ function useCardAbility(card) {
     player.combo = (player.combo ?? 0) + 1;
   } else {
     ability(player, enemy);
+  }
+
+  if (activeBoss && enemy.sanity < sanityBefore) {
+    const incomingDamage = sanityBefore - enemy.sanity;
+    enemy.sanity = sanityBefore;
+    const remainingDamage = resolveBossIncomingAttack(incomingDamage);
+    enemy.takeDamage(remainingDamage);
+    syncPlayerBar();
   }
 
   if (enemy.sanity < sanityBefore) {
@@ -528,7 +701,7 @@ function performAttack(actor) {
     if (actor.side === "player") {
       useCardAbility(actor);
     } else {
-      hitPlayer(ATTACK_DAMAGE);
+      hitPlayer(activeMinion ? activeMinion.damage : ATTACK_DAMAGE);
     }
 
     const damage = sanityBefore - target.sanity;
@@ -549,7 +722,7 @@ function performAttack(actor) {
         target.y,
         [255, 70, 70],
         30
-      )); 
+      ));
     } else if (actor.side === "player") {
       effects.push(new FloatingText(actor.name, actor.x, actor.y, [ 255, 210, 110], 22));
     } else {
@@ -579,8 +752,18 @@ function startEnemyTurn() {
   busy = true;
   setTimeout(() => { // pause so the enemy's hit does not land on top of player's
     if (gameOverMessage) {
+      busy = false;
       return;
     }
+    if (activeBoss) {
+      performBossTurn();
+      return;
+    }
+    if (activeMinion) {
+      performAttack(enemy);
+      return;
+    }
+
     const action = enemyAI.chooseAction(enemy.sanity, MAX_SANITY);
     if (action === "heal") {
       enemyHeal();
@@ -588,6 +771,87 @@ function startEnemyTurn() {
       performAttack(enemy);
     }
   }, 700);
+}
+
+function drawBossCard(deckCards, discardCards) {
+  if (deckCards.length === 0 && discardCards.length > 0) {
+    deckCards.push(...discardCards.splice(0));
+    shuffle(deckCards, true);
+  }
+  return deckCards.pop() ?? null;
+}
+
+function performBossTurn() {
+  if (activeBoss.definition.combatRules.energyResetsEachTurn) {
+    enemy.energy = 0;
+  }
+  if (activeBoss.beginTurn) {
+    activeBoss.beginTurn(enemy, player);
+  }
+
+  const combatCardId = drawBossCard(bossCombatDeck, bossCombatDiscard);
+  const combatCard = activeBoss.definition.abilities.find(
+    card => card.id === combatCardId
+  );
+  if (combatCardId && !combatCard) {
+    console.error("Missing boss combat card:", activeBoss.id, combatCardId);
+  }
+  const combatCost = combatCard ? (combatCard.energyCost ?? 1) : 0;
+  let energyCardsPlayed = 0;
+
+  while (combatCard && enemy.energy < combatCost && energyCardsPlayed < 3) {
+    const energyCardId = drawBossCard(bossEnergyDeck, bossEnergyDiscard);
+    const energyCard = activeBoss.definition.energyCards.find(
+      card => card.id === energyCardId
+    );
+    if (!energyCard) {
+      if (energyCardId) {
+        console.error("Missing boss energy card:", activeBoss.id, energyCardId);
+      }
+      break;
+    }
+
+    const energyAbility = activeBoss.energyAbilities[energyCard.id];
+    if (typeof energyAbility !== "function") {
+      console.error("Missing boss energy ability:", activeBoss.id, energyCard.id);
+    } else {
+      energyAbility(enemy, player);
+      logEvent(enemy.name + " used " + energyCard.name, ENEMY_LOG_COLOR);
+    }
+
+    bossEnergyDiscard.push(energyCardId);
+    energyCardsPlayed++;
+  }
+
+  if (combatCard) {
+    if (enemy.energy >= combatCost) {
+      enemy.energy -= combatCost;
+      const combatAbility = activeBoss.combatAbilities[combatCard.id];
+      if (typeof combatAbility !== "function") {
+        console.error("Missing boss combat ability:", activeBoss.id, combatCard.id);
+      } else {
+        const sanityBefore = player.sanity;
+        const bossSanityBefore = enemy.sanity;
+        combatAbility(enemy, player);
+        syncPlayerBar();
+
+        const damage = sanityBefore - player.sanity;
+        if (damage > 0) {
+          playerSanity.hitTimer = FLASH_FRAMES;
+          effects.push(new FloatingText("-" + damage, playerSanity.x, playerSanity.y, [255, 70, 70], 30));
+          logEvent(enemy.name + " used " + combatCard.name + " for " + damage, ENEMY_LOG_COLOR);
+        } else {
+          logEvent(enemy.name + " used " + combatCard.name, ENEMY_LOG_COLOR);
+        }
+        if (enemy.sanity > bossSanityBefore) enemy.healTimer = FLASH_FRAMES;
+      }
+    } else {
+      logEvent(enemy.name + " could not afford " + combatCard.name, ENEMY_LOG_COLOR);
+    }
+    bossCombatDiscard.push(combatCardId);
+  }
+
+  endTurn();
 }
 
 function enemyHeal() {
@@ -627,9 +891,19 @@ function endRound() {
   if (activeClassId === "wolf") {
     wolfEndRound(player); // packmate chance resets
   }
+  if (activeBoss && activeBoss.endPlayerTurn) {
+    activeBoss.endPlayerTurn(enemy, player);
+  }
+  if (activeBoss && activeBoss.endTurn) {
+    activeBoss.endTurn(enemy, player);
+  }
+  if (activeBoss && activeBoss.beginPlayerTurn) {
+    activeBoss.beginPlayerTurn(enemy, player);
+  }
 
   showStatusDamage(enemy, enemyBefore - enemy.sanity);
   showStatusDamage(playerSanity, playerBefore - player.sanity);
+  if (enemy.sanity > enemyBefore) enemy.healTimer = FLASH_FRAMES;
 
   if (enemyBefore > enemy.sanity) logEvent("Enemy took " + (enemyBefore - enemy.sanity) + " from " + enemySource, STATUS_LOG_COLOR);
   if (playerBefore > player.sanity) logEvent("You took " + (playerBefore - player.sanity) + " from " + playerSource, STATUS_LOG_COLOR);
@@ -661,8 +935,19 @@ function endTurn() {
   }
 
   if (enemy.sanity <= 0) {
-    gameOverMessage = "Enemy went insane! You win.";
-    tutorialEvent("win");
+    if (pathCombatNodeId && pathCombatEnemyIndex + 1 < pathCombatEnemies.length) {
+      pathCombatEnemyIndex++;
+      enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
+    } else {
+      gameOverMessage = pathBossNodeId
+        ? "Boss defeated! You win."
+        : pathCombatNodeId
+          ? "The encounter is defeated! You win."
+          : activeBoss
+            ? activeBoss.definition.name + " was defeated! You win."
+            : "Enemy went insane! You win.";
+      tutorialEvent("win");
+    }
   } else if (player.sanity <= 0) {
     gameOverMessage = "You lost your mind... Returning to checkpoint.";
   }
@@ -679,9 +964,37 @@ function endTurn() {
   }
 
   // The enemy acts on its own...
-  if (currentTurn === "enemy" && !gameOverMessage) {
+  if (currentTurn === "enemy" && !gameOverMessage && enemy.sanity > 0) {
     startEnemyTurn();
   }
+}
+
+function drawPathReturnButton() {
+  const hovered = mouseX >= 200 && mouseX <= 380 &&
+    mouseY >= 45 && mouseY <= 85;
+  push();
+  stroke(hovered ? "#ffe0a0" : "#a779bb");
+  strokeWeight(hovered ? 2 : 1.3);
+  fill(hovered ? "#654122" : "#21162e");
+  rect(200, 45, 180, 40, 8);
+  noStroke();
+  fill("#fff1bf");
+  textAlign(CENTER, CENTER);
+  textStyle(BOLD);
+  textSize(13);
+  text("RETURN TO PATH", 290, 65);
+  pop();
+}
+
+function returnToPathAfterCombat() {
+  const result = enemy.sanity <= 0 ? "won" : "lost";
+  const params = new URLSearchParams();
+  params.set("pathResult", result);
+  params.set("pathNode", pathBossNodeId || pathCombatNodeId);
+  if (selectedProfile) {
+    params.set("profile", selectedProfile.id);
+  }
+  window.location.href = "../index.html?" + params;
 }
 
 function drawTurnText() {
@@ -689,7 +1002,9 @@ function drawTurnText() {
 
   let message;
   if (currentTurn === null) message = "Drag a card into the arena to begin";
-  else if (currentTurn === "enemy") message = "Enemy's turn";
+  else if (currentTurn === "enemy") message = activeBoss
+    ? activeBoss.definition.name + "'s turn"
+    : "Enemy's turn";
   else if (board.length === 0) message = "Your turn: play a card";
   else message = "Your turn: drag from any card to attack";
 
@@ -707,6 +1022,20 @@ function drawTurnText() {
 // ---------- Mouse ----------
 
 function mousePressed() {
+  const pathCombatResult = enemy && player && (
+    enemy.sanity <= 0 ? "won" : player.sanity <= 0 ? "lost" : null
+  );
+  if (
+    (pathCombatNodeId || pathBossNodeId) &&
+    gameOverMessage &&
+    pathCombatResult &&
+    mouseX >= 200 && mouseX <= 380 &&
+    mouseY >= 45 && mouseY <= 85
+  ) {
+    returnToPathAfterCombat();
+    return;
+  }
+
   if (tutorialMousePressed()) return;
   if (gameOverMessage && !tutorialMode && restartButton.contains(mouseX, mouseY)) {
     startBattle();

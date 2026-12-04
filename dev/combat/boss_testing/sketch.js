@@ -80,6 +80,8 @@ let currentCorruptedBearAbility = null;
 let corruptedBearClassImage;
 let corruptedBearAbilityImages = {};
 let corruptedBearEnergy = 0;
+let pathCombatNodeId = null;
+let pathCombatProfileId = null;
 
 const CORRUPTED_BEAR_MAX_ENERGY = 3;
 const PLAYER_GUARD_ARMOR = 10;
@@ -96,6 +98,10 @@ function preload() {
 }
 
 function setup() {
+  const params = new URLSearchParams(window.location.search);
+  pathCombatNodeId = params.get("pathNode");
+  pathCombatProfileId = params.get("profile");
+
   createCanvas(CANVAS_W, CANVAS_H);
   noCursor();
   textFont("Georgia"); // storybook-style font
@@ -123,6 +129,14 @@ function setup() {
   bossMenuButton = new Button("Boss Menu", null, "bossMenu", width - 125, 8);
   bossMenuButton.w = 105;
   bossMenuButton.h = 32;
+
+  if (
+    pathCombatNodeId === "forest-boss" &&
+    params.get("pathBoss") === "forest-boss"
+  ) {
+    selectedMainBoss = CORRUPTED_BEAR_CLASS;
+    startBattle();
+  }
 }
 
 // Set everything up for a fresh battle (also used by Restart Battle)
@@ -340,6 +354,14 @@ function draw() {
     pop();
 
     restartButton.draw(true);
+    if (
+      pathCombatNodeId === "forest-boss" &&
+      selectedMainBoss &&
+      enemy.sanity <= 0 &&
+      playerSanity.sanity > 0
+    ) {
+      drawPathReturnButton();
+    }
   }
 
   if (aimingCard) {
@@ -721,6 +743,33 @@ function endTurn() {
   }
 }
 
+function drawPathReturnButton() {
+  const hovered = mouseX >= 200 && mouseX <= 380 &&
+    mouseY >= 45 && mouseY <= 85;
+  push();
+  stroke(hovered ? "#ffe0a0" : "#a779bb");
+  strokeWeight(hovered ? 2 : 1.3);
+  fill(hovered ? "#654122" : "#21162e");
+  rect(200, 45, 180, 40, 8);
+  noStroke();
+  fill("#fff1bf");
+  textAlign(CENTER, CENTER);
+  textStyle(BOLD);
+  textSize(13);
+  text("RETURN TO PATH", 290, 65);
+  pop();
+}
+
+function returnToPathAfterCombat() {
+  const params = new URLSearchParams();
+  params.set("pathResult", "won");
+  params.set("pathNode", pathCombatNodeId);
+  if (pathCombatProfileId) {
+    params.set("profile", pathCombatProfileId);
+  }
+  window.location.href = "../../index.html?" + params;
+}
+
 function drawTurnText() {
   if (gameOverMessage) return;
 
@@ -1076,6 +1125,19 @@ function mousePressed() {
 
   if (gameOverMessage && restartButton.contains(mouseX, mouseY)) {
     startBattle();
+    return;
+  }
+
+  if (
+    pathCombatNodeId === "forest-boss" &&
+    selectedMainBoss &&
+    gameOverMessage &&
+    enemy.sanity <= 0 &&
+    playerSanity.sanity > 0 &&
+    mouseX >= 200 && mouseX <= 380 &&
+    mouseY >= 45 && mouseY <= 85
+  ) {
+    returnToPathAfterCombat();
     return;
   }
 

@@ -112,6 +112,8 @@ function setup() {
 // =====================================================
 
 function draw() {
+  MusicManager.update(gameState);
+
   switch (gameState) {
     case "startup":
       drawStartupScreen();
@@ -135,6 +137,18 @@ function draw() {
 
     case "classSelection":
       csDraw();
+      break;
+
+    case "pathMap":
+      pathDrawMap();
+      break;
+
+    case "pathEncounter":
+      pathDrawEncounter();
+      break;
+
+    case "pathVictory":
+      pathDrawVictory();
       break;
 
     default:
@@ -220,6 +234,19 @@ function keyPressed() {
     return false;
   }
 
+  if (
+    gameState === "pathMap" ||
+    gameState === "pathEncounter" ||
+    gameState === "pathVictory"
+  ) {
+    if (gameState === "pathEncounter") {
+      pathCancelEncounter();
+    } else {
+      gameState = "mainMenu";
+    }
+    return false;
+  }
+
   return true;
 }
 
@@ -247,6 +274,11 @@ function mousePressed() {
 
     case "classSelection":
       return csMousePressed();
+
+    case "pathMap":
+    case "pathEncounter":
+    case "pathVictory":
+      return pathMousePressed();
 
     default:
       return false;

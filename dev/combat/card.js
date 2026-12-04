@@ -22,8 +22,9 @@ class Card {
     this.showBar = true;
     this.isShadow = false; // true for shadow creatures (the enemy): dark body, glowing edge and eyes
 
-    this.sanity = MAX_SANITY;
-    this.displaySanity = MAX_SANITY; // bar slides toward sanity
+    this.maxSanity = MAX_SANITY;
+    this.sanity = this.maxSanity;
+    this.displaySanity = this.maxSanity; // bar slides toward sanity
 
     this.hitTimer = 0;  // frames left of red flash
     this.healTimer = 0; // frames left of green flash
@@ -35,7 +36,7 @@ class Card {
   }
 
   heal(amount) {
-    this.sanity = Math.min(MAX_SANITY, this.sanity + amount);
+    this.sanity = Math.min(this.maxSanity, this.sanity + amount);
     this.healTimer = FLASH_FRAMES;
   }
 
@@ -123,6 +124,20 @@ class Card {
 
   // Shadow creatures: dark purple, glowing pink edge, angry glowing eyes
   drawShadowBody(bodyColor) {
+    if (this.img && this.img.width > 1) {
+      const size = this.getDrawSize();
+      imageMode(CENTER);
+      image(this.img, this.x, this.y, size.w, size.h);
+      drawingContext.shadowBlur = 25;
+      drawingContext.shadowColor = "rgba(255, 70, 210, 0.7)";
+      noFill();
+      stroke(200, 60, 190);
+      strokeWeight(3);
+      rect(this.x, this.y, size.w, size.h, 8);
+      drawingContext.shadowBlur = 0;
+      return;
+    }
+
     drawingContext.shadowBlur = 25;
     drawingContext.shadowColor = "rgba(255, 70, 210, 0.7)";
     stroke(200, 60, 190);
@@ -157,7 +172,7 @@ class Card {
     const barH = 16;
     const left = this.x - barW / 2;
     const top = this.y - this.h / 2 - 30;
-    const pct = constrain(this.displaySanity / MAX_SANITY, 0, 1);
+    const pct = constrain(this.displaySanity / this.maxSanity, 0, 1);
 
     push();
     stroke(INK);
