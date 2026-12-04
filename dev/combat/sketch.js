@@ -74,6 +74,7 @@ let classInfo = null;
 let player = null;
 let activeClassId = null;
 let activeBoss = null;
+let activeMinion = null;
 let bossCombatDeck = [];
 let bossCombatDiscard = [];
 let bossEnergyDeck = [];
@@ -98,6 +99,16 @@ function setup() {
   pathBossNodeId = activeBoss && params.get("pathBoss") === "forest-boss"
     ? params.get("pathNode")
     : null;
+  const minionId = params.get("minion");
+
+  activeMinion = minionId && !activeBoss
+    ? getMinionDefinition(minionId)
+    : null;
+
+  if (minionId && !activeMinion) {
+    throw new TypeError("Invalid minion selection: " + minionId);
+  }
+
   pathCombatNodeId = activeBoss ? null : params.get("pathNode");
   if (pathCombatNodeId) {
     const enemyParam = params.get("enemies");
@@ -282,6 +293,15 @@ function createPathCombatEnemy(name) {
   );
   combatEnemy.side = "enemy";
   combatEnemy.isShadow = true;
+
+  if (activeMinion) {
+    combatEnemy.name = activeMinion.name;
+    combatEnemy.maxSanity = activeMinion.maxSanity;
+    combatEnemy.sanity = activeMinion.maxSanity;
+    combatEnemy.displaySanity = activeMinion.maxSanity;
+    combatEnemy.img = getCardImage(activeMinion.portrait);
+  }
+
   return combatEnemy;
 }
 
@@ -416,7 +436,9 @@ function draw() {
     shakeAmount = 0;
   }
 
-  drawBackground(activeBoss ? activeBoss.id : null);
+  drawBackground(
+    activeBoss ? activeBoss.id : activeMinion?.bossId ?? null
+  );
   updateHover();
   updateArenaHover();
 
@@ -427,8 +449,8 @@ function draw() {
 
   enemy.update();
 
-  // Separate boss cards from their environment.
-  if (activeBoss) {
+  // Separate enemy cards from their environment.
+  if (activeBoss || activeMinion) {
     drawingContext.save();
     drawingContext.shadowColor = "rgba(0, 0, 0, 0.95)";
     drawingContext.shadowBlur = 24;
@@ -677,7 +699,7 @@ function performAttack(actor) {
     if (actor.side === "player") {
       useCardAbility(actor);
     } else {
-      hitPlayer(ATTACK_DAMAGE);
+      hitPlayer(activeMinion ? activeMinion.damage : ATTACK_DAMAGE);
     }
 
     const damage = sanityBefore - target.sanity;
@@ -735,6 +757,11 @@ function startEnemyTurn() {
       performBossTurn();
       return;
     }
+    if (activeMinion) {
+      performAttack(enemy);
+      return;
+    }
+
     const action = enemyAI.chooseAction(enemy.sanity, MAX_SANITY);
     if (action === "heal") {
       enemyHeal();
