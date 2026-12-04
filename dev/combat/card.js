@@ -135,6 +135,22 @@ class Card {
       strokeWeight(3);
       rect(this.x, this.y, size.w, size.h, 8);
       drawingContext.shadowBlur = 0;
+      if (this.isPathMinion) {
+        noStroke();
+        fill(20, 12, 30, 220);
+        rect(this.x, this.y + size.h / 2 - 18, size.w, 34, 4);
+        fill(CREAM);
+        textAlign(CENTER, CENTER);
+        textStyle(BOLD);
+        textSize(min(14, size.w * 0.1));
+        text(
+          this.name,
+          this.x,
+          this.y + size.h / 2 - 18,
+          size.w - 8,
+          30
+        );
+      }
       return;
     }
 

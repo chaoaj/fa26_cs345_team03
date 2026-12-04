@@ -82,8 +82,9 @@ let battleLog = [];
 
 function setup() {
   const params = new URLSearchParams(window.location.search);
+  const pathBossParam = params.get("pathBoss");
   const bossId = params.get("boss") ||
-    (params.get("pathBoss") === "forest-boss" ? "corruptedBear" : null);
+    (pathBossParam === "forest-boss" ? "corruptedBear" : null);
   activeBoss = bossId
     ? BOSS_TESTING_BOSSES.find(boss => boss.id === bossId)
     : null;
@@ -91,16 +92,35 @@ function setup() {
     throw new TypeError("Unknown boss selection: " + bossId);
   }
 
-  pathBossNodeId = activeBoss && params.get("pathBoss") === "forest-boss"
-    ? params.get("pathNode")
+  pathBossNodeId = activeBoss && pathBossParam &&
+    pathBossParam === params.get("pathNode")
+    ? pathBossParam
     : null;
-  pathCombatNodeId = activeBoss ? null : params.get("pathNode");
+  pathCombatNodeId = (pathBossNodeId || activeBoss)
+    ? null
+    : params.get("pathNode");
   if (pathCombatNodeId) {
     const enemyParam = params.get("enemies");
     const enemies = enemyParam ? JSON.parse(enemyParam) : null;
+    const knownBossIds = BOSS_TESTING_BOSSES.map(boss => boss.id);
     if (!Array.isArray(enemies) || enemies.length === 0 ||
-        enemies.some(name => typeof name !== "string" || !name.trim())) {
-      throw new TypeError("Path combat requires a non-empty list of enemy names.");
+        enemies.some(enemy => {
+          if (typeof enemy === "string") {
+            return !enemy.trim();
+          }
+          return !enemy ||
+            typeof enemy !== "object" ||
+            typeof enemy.name !== "string" ||
+            !enemy.name.trim() ||
+            (enemy.bossId !== undefined && !knownBossIds.includes(enemy.bossId)) ||
+            (enemy.maxSanity !== undefined &&
+              (!Number.isFinite(enemy.maxSanity) || enemy.maxSanity <= 0)) ||
+            (enemy.damageMultiplier !== undefined &&
+              (!Number.isFinite(enemy.damageMultiplier) ||
+                enemy.damageMultiplier < 0 ||
+                enemy.damageMultiplier > 1));
+        })) {
+      throw new TypeError("Path combat requires a non-empty list of valid enemy specs.");
     }
     pathCombatEnemies = enemies;
   }
@@ -180,33 +200,12 @@ function getActiveClassId() {
 // Set everything up for a fresh battle (also used by Restart Battle)
 function startBattle() {
   pathCombatEnemyIndex = 0;
-  if (activeBoss) {
-    const bossCharacter = activeBoss.createCharacter();
-    enemy = new Card(
-      bossCharacter.name,
-      width / 2,
-      ENEMY_Y,
-      color(38, 18, 52),
-      BOARD_W,
-      BOARD_H
-    );
-    Object.assign(enemy, bossCharacter);
-    enemy.displaySanity = enemy.sanity;
-    enemy.side = "enemy";
-    enemy.isShadow = true;
-    enemy.img = getCardImage(activeBoss.portrait);
-    bossCombatDeck = enemy.combatDeck.slice();
-    bossEnergyDeck = enemy.energyDeck.slice();
-    shuffle(bossCombatDeck, true);
-    shuffle(bossEnergyDeck, true);
-    bossCombatDiscard = [];
-    bossEnergyDiscard = [];
+  if (pathCombatNodeId) {
+    enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
+  } else if (activeBoss) {
+    enemy = createBossEnemy(activeBoss);
   } else {
     enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
-    bossCombatDeck = [];
-    bossEnergyDeck = [];
-    bossCombatDiscard = [];
-    bossEnergyDiscard = [];
   }
 
   activeClassId = tutorialMode ? "bear" : getActiveClassId();
@@ -267,9 +266,29 @@ function startBattle() {
 
 }
 
-function createPathCombatEnemy(name) {
+function createPathCombatEnemy(spec) {
+  const enemySpec = typeof spec === "string" ? { name: spec } : spec;
+  const bossProfile = enemySpec.bossId
+    ? BOSS_TESTING_BOSSES.find(boss => boss.id === enemySpec.bossId)
+    : null;
+  if (enemySpec.bossId && !bossProfile) {
+    throw new TypeError("Unknown boss mechanics for path minion: " + enemySpec.bossId);
+  }
+  activeBoss = bossProfile;
+
+  if (bossProfile) {
+    const minion = createBossEnemy(
+      bossProfile,
+      enemySpec.name,
+      enemySpec.maxSanity ?? 100
+    );
+    minion.isPathMinion = true;
+    minion.damageMultiplier = enemySpec.damageMultiplier ?? 0.65;
+    return minion;
+  }
+
   const combatEnemy = new Card(
-    name,
+    enemySpec.name,
     width / 2,
     ENEMY_Y,
     color(38, 18, 52),
@@ -278,7 +297,45 @@ function createPathCombatEnemy(name) {
   );
   combatEnemy.side = "enemy";
   combatEnemy.isShadow = true;
+  resetBossDecks(null);
   return combatEnemy;
+}
+
+function createBossEnemy(bossProfile, displayName, maxSanity) {
+  const bossCharacter = bossProfile.createCharacter();
+  const combatEnemy = new Card(
+    displayName || bossCharacter.name,
+    width / 2,
+    ENEMY_Y,
+    color(38, 18, 52),
+    BOARD_W,
+    BOARD_H
+  );
+  Object.assign(combatEnemy, bossCharacter);
+  combatEnemy.name = displayName || bossCharacter.name;
+  if (Number.isFinite(maxSanity)) {
+    combatEnemy.maxSanity = maxSanity;
+    combatEnemy.sanity = maxSanity;
+  }
+  combatEnemy.displaySanity = combatEnemy.sanity;
+  combatEnemy.side = "enemy";
+  combatEnemy.isShadow = true;
+  combatEnemy.img = getCardImage(bossProfile.portrait);
+  resetBossDecks(combatEnemy);
+  return combatEnemy;
+}
+
+function resetBossDecks(character) {
+  bossCombatDeck = character ? character.combatDeck.slice() : [];
+  bossEnergyDeck = character ? character.energyDeck.slice() : [];
+  if (bossCombatDeck.length) {
+    shuffle(bossCombatDeck, true);
+  }
+  if (bossEnergyDeck.length) {
+    shuffle(bossEnergyDeck, true);
+  }
+  bossCombatDiscard = [];
+  bossEnergyDiscard = [];
 }
 
 function getCardImage(path) {
@@ -791,7 +848,16 @@ function performBossTurn() {
         combatAbility(enemy, player);
         syncPlayerBar();
 
-        const damage = sanityBefore - player.sanity;
+        let damage = sanityBefore - player.sanity;
+        if (enemy.isPathMinion && damage > 0) {
+          const minionDamage = Math.ceil(damage * enemy.damageMultiplier);
+          player.sanity = Math.min(
+            sanityBefore,
+            player.sanity + damage - minionDamage
+          );
+          damage = minionDamage;
+          syncPlayerBar();
+        }
         if (damage > 0) {
           playerSanity.hitTimer = FLASH_FRAMES;
           effects.push(new FloatingText("-" + damage, playerSanity.x, playerSanity.y, [255, 70, 70], 30));
@@ -959,7 +1025,7 @@ function drawTurnText() {
   let message;
   if (currentTurn === null) message = "Drag a card into the arena to begin";
   else if (currentTurn === "enemy") message = activeBoss
-    ? activeBoss.definition.name + "'s turn"
+    ? (enemy.isPathMinion ? enemy.name : activeBoss.definition.name) + "'s turn"
     : "Enemy's turn";
   else if (board.length === 0) message = "Your turn: play a card";
   else message = "Your turn: drag from any card to attack";

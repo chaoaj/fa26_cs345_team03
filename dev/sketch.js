@@ -132,6 +132,10 @@ function draw() {
       csDraw();
       break;
 
+    case "pathSelection":
+      pathDrawBossSelection();
+      break;
+
     case "pathMap":
       pathDrawMap();
       break;
@@ -229,6 +233,7 @@ function keyPressed() {
 
   if (
     gameState === "pathMap" ||
+    gameState === "pathSelection" ||
     gameState === "pathEncounter" ||
     gameState === "pathVictory"
   ) {
@@ -269,6 +274,7 @@ function mousePressed() {
       return csMousePressed();
 
     case "pathMap":
+    case "pathSelection":
     case "pathEncounter":
     case "pathVictory":
       return pathMousePressed();

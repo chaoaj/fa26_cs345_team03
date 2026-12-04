@@ -5,6 +5,93 @@
 
 const PATH_NODE_W = 132;
 const PATH_NODE_H = 62;
+const PATH_BOSS_ROUTES = [
+  {
+    id: "corruptedBear",
+    name: "Corrupted Bear",
+    title: "CORRUPTED BEAR",
+    mechanic: "Decay",
+    description: "Rotten guardians spread Decay and weaken healing.",
+    minions: {
+      guards: ["Blighted Hare", "Thornling"],
+      scouts: ["Rootbound Scout", "Rootbound Scout", "Mossling"],
+      pack: ["Blighted Wolf", "Blighted Wolf"]
+    }
+  },
+  {
+    id: "corruptedOwl",
+    name: "Corrupted Owl",
+    title: "CORRUPTED OWL",
+    mechanic: "Exhaustion",
+    description: "Night hunters exhaust their prey and disrupt their turns.",
+    minions: {
+      guards: ["Gloamwing Owl", "Dusktalon"],
+      scouts: ["Shattered Feather", "Nightfeather", "Gloamwing Owl"],
+      pack: ["Moonlit Stalker", "Moonlit Stalker"]
+    }
+  },
+  {
+    id: "corruptedDeer",
+    name: "Corrupted Deer",
+    title: "CORRUPTED DEER",
+    mechanic: "Withering",
+    description: "Withered creatures sap Sanity and weaken recovery.",
+    minions: {
+      guards: ["Hollow Fawn", "Witherling"],
+      scouts: ["Pale Stag", "Mossbound Fawn", "Thorn Deer"],
+      pack: ["Withered Stag", "Withered Stag"]
+    }
+  },
+  {
+    id: "corruptedSpikyBeast",
+    name: "Corrupted Spiky Beast",
+    title: "SPIKY BEAST",
+    mechanic: "Spikes and Corruption",
+    description: "Spiked beasts punish attacks and spread corruption.",
+    minions: {
+      guards: ["Briarback", "Thornshell"],
+      scouts: ["Spiked Crawler", "Spiked Crawler", "Corrupted Husk"],
+      pack: ["Pricklemaw", "Pricklemaw"]
+    }
+  },
+  {
+    id: "corruptedBird",
+    name: "Corrupted Bird",
+    title: "CORRUPTED BIRD",
+    mechanic: "Flight and Greed",
+    description: "Greedy fliers evade attacks and punish exposed foes.",
+    minions: {
+      guards: ["Duskwing", "Greedling"],
+      scouts: ["Fallen Fledgling", "Skywretch", "Duskwing"],
+      pack: ["Skywretch", "Skywretch"]
+    }
+  },
+  {
+    id: "corruptedRabbit",
+    name: "Corrupted Rabbit",
+    title: "CORRUPTED RABBIT",
+    mechanic: "Leeching Poison",
+    description: "Poisoned minions drain their prey over time.",
+    minions: {
+      guards: ["Venomhare", "Leeching Wisp"],
+      scouts: ["Poisoned Cottontail", "Venomhare", "Leechling"],
+      pack: ["Venomhare", "Venomhare"]
+    }
+  },
+  {
+    id: "corruptedWolf",
+    name: "Corrupted Wolf",
+    title: "CORRUPTED WOLF",
+    mechanic: "Replication and Corruption",
+    description: "Pack hunters echo the Wolf's attacks and corruption.",
+    minions: {
+      guards: ["Echo Stalker", "Packling"],
+      scouts: ["Corrupted Packling", "Corrupted Packling", "Echo Wolf"],
+      pack: ["Echo Wolf", "Echo Wolf"]
+    }
+  }
+];
+
 const PATH_NODES = [
   {
     id: "start",
@@ -22,7 +109,7 @@ const PATH_NODES = [
     title: "Forest Guard",
     kind: "Combat",
     description: "A pair of corrupted minions block the trail.",
-    minions: ["Blighted Hare", "Thornling"]
+    minionGroup: "guards"
   },
   {
     id: "moonwell",
@@ -86,7 +173,7 @@ const PATH_NODES = [
     title: "Rootbound Scouts",
     kind: "Combat",
     description: "Three scouts have gathered around the old forest road.",
-    minions: ["Rootbound Scout", "Rootbound Scout", "Mossling"]
+    minionGroup: "scouts"
   },
   {
     id: "withered-grove",
@@ -123,7 +210,7 @@ const PATH_NODES = [
     title: "Corrupted Pack",
     kind: "Combat",
     description: "A corrupted pack guards the way forward.",
-    minions: ["Blighted Wolf", "Blighted Wolf"]
+    minionGroup: "pack"
   },
   {
     id: "forest-boss",
@@ -145,6 +232,7 @@ let pathRun = null;
 
 function pathCreateRun() {
   return {
+    bossId: null,
     currentNodeId: "start",
     completedNodeIds: ["start"],
     pendingNodeId: null,
@@ -181,12 +269,21 @@ function pathNormalizeRun(savedRun) {
     currentNode &&
     retryNode.parents.includes(currentNode.id) &&
     !completed.includes(retryNode.id);
+  const savedBossId = Object.prototype.hasOwnProperty.call(savedRun, "bossId")
+    ? savedRun.bossId
+    : "corruptedBear";
+  const bossId = savedBossId === null
+    ? null
+    : PATH_BOSS_ROUTES.some(route => route.id === savedBossId)
+      ? savedBossId
+      : "corruptedBear";
 
   if (!completed.includes("start")) {
     completed.unshift("start");
   }
 
   return {
+    bossId,
     currentNodeId: currentNodeId,
     completedNodeIds: completed,
     pendingNodeId: pendingIsAvailable ? pendingNode.id : null,
@@ -258,7 +355,9 @@ function pathOpen() {
     window.history.replaceState(null, "", url);
   }
 
-  if (pathRun.pendingNodeId) {
+  if (!pathRun.bossId) {
+    gameState = "pathSelection";
+  } else if (pathRun.pendingNodeId) {
     const pendingNode = pathGetNode(pathRun.pendingNodeId);
     if (pendingNode.kind === "Combat" || pendingNode.kind === "Boss") {
       pathRun.pendingNodeId = null;
@@ -284,20 +383,50 @@ function pathLaunchCombat(node) {
     params.set("profile", selectedProfile.id);
   }
   if (node.kind === "Boss") {
-    params.set("pathBoss", "forest-boss");
-    params.set("boss", "corruptedBear");
+    params.set("pathBoss", node.id);
+    params.set("boss", pathRun.bossId);
     window.location.href = "combat/combat_testing.html?" + params;
     return;
   }
 
-  params.set("enemies", JSON.stringify(node.minions));
+  const route = pathGetBossRoute(pathRun.bossId);
+  const minionNames = route.minions[node.minionGroup];
+  if (!Array.isArray(minionNames) || minionNames.length === 0) {
+    throw new TypeError("No minion roster for path node: " + node.id);
+  }
+  const minions = minionNames.map(name => ({
+    name,
+    bossId: route.id,
+    maxSanity: 100,
+    damageMultiplier: 0.65
+  }));
+  params.set("enemies", JSON.stringify(minions));
   window.location.href = "combat/combat_testing.html?" + params;
 }
 
 function pathStartNewRun() {
   pathRun = pathCreateRun();
   pathPersistRun();
+  gameState = "pathSelection";
+}
+
+function pathGetBossRoute(bossId) {
+  const route = PATH_BOSS_ROUTES.find(candidate => candidate.id === bossId);
+  if (!route) {
+    throw new TypeError("Unknown boss path: " + bossId);
+  }
+  return route;
+}
+
+function pathSelectBossRoute(bossId) {
+  const route = PATH_BOSS_ROUTES.find(candidate => candidate.id === bossId);
+  if (!route || !pathRun) {
+    return false;
+  }
+  pathRun.bossId = route.id;
+  pathPersistRun();
   gameState = "pathMap";
+  return true;
 }
 
 function pathCurrentNode() {
@@ -347,6 +476,10 @@ function pathDrawMap() {
   if (!pathRun) {
     pathOpen();
   }
+  if (!pathRun || !pathRun.bossId) {
+    gameState = "pathSelection";
+    return;
+  }
 
   pathDrawBackdrop();
   pathDrawHeader();
@@ -373,6 +506,7 @@ function pathDrawBackdrop() {
 }
 
 function pathDrawHeader() {
+  const route = pathGetBossRoute(pathRun.bossId);
   push();
   textFont("Georgia");
   textAlign(CENTER, CENTER);
@@ -380,13 +514,14 @@ function pathDrawHeader() {
   fill("#ffe0a0");
   textStyle(BOLD);
   textSize(30);
-  text("Choose Your Path", width / 2, 34);
+  text("Choose Your Route", width / 2, 34);
 
   fill("#d6b5e5");
   textStyle(NORMAL);
   textSize(14);
   text(
-    "Select a connected encounter to travel toward the forest boss",
+    "Follow the " + route.name + " path; its minions use " +
+      route.mechanic + " abilities.",
     width / 2,
     63
   );
@@ -478,13 +613,85 @@ function pathDrawNode(node) {
   textStyle(BOLD);
   textSize(node.kind === "Start" || node.kind === "Boss" ? 13 : 15);
   fill(complete || available ? "#fff0ce" : color(165, 155, 170));
-  text(node.title, node.x, node.y - 8);
+  text(
+    node.kind === "Boss" ? pathGetBossRoute(pathRun.bossId).title : node.title,
+    node.x,
+    node.y - 8
+  );
 
   textStyle(NORMAL);
   textSize(11);
   fill(complete || available ? colors[1] : color(150, 140, 155));
   text(node.kind.toUpperCase(), node.x, node.y + 14);
   pop();
+}
+
+function pathDrawBossSelection() {
+  if (!pathRun) {
+    pathOpen();
+  }
+
+  pathDrawBackdrop();
+  push();
+  textFont("Georgia");
+  textAlign(CENTER, CENTER);
+  noStroke();
+  fill("#ffe0a0");
+  textStyle(BOLD);
+  textSize(30);
+  text("Choose a Boss Path", width / 2, 42);
+  fill("#d6b5e5");
+  textStyle(NORMAL);
+  textSize(14);
+  text(
+    "Each path's minions use the abilities and status effects of its final boss.",
+    width / 2,
+    76
+  );
+
+  pathDrawButton(24, 22, 118, 38, "MAIN MENU", false);
+
+  const columns = 3;
+  const cardW = 290;
+  const cardH = 112;
+  const gapX = 25;
+  const gapY = 22;
+  const startX = (width - (columns * cardW + (columns - 1) * gapX)) / 2;
+  const startY = 128;
+  for (let i = 0; i < PATH_BOSS_ROUTES.length; i++) {
+    const route = PATH_BOSS_ROUTES[i];
+    const column = i === PATH_BOSS_ROUTES.length - 1 ? 1 : i % columns;
+    const row = Math.floor(i / columns);
+    const box = {
+      x: startX + column * (cardW + gapX),
+      y: startY + row * (cardH + gapY),
+      w: cardW,
+      h: cardH
+    };
+    const hovered = pathPointInside(mouseX, mouseY, box);
+
+    stroke(hovered ? "#ffe0a0" : "#a779bb");
+    strokeWeight(hovered ? 2.5 : 1.4);
+    fill(hovered ? "#654122" : "#21162e");
+    rect(box.x, box.y, box.w, box.h, 12);
+    noStroke();
+    fill("#fff0ce");
+    textStyle(BOLD);
+    textSize(17);
+    text(route.name, box.x + box.w / 2, box.y + 28);
+    fill("#cfe5cf");
+    textStyle(NORMAL);
+    textSize(13);
+    text(route.description, box.x + 14, box.y + 54, box.w - 28, 38);
+    fill("#ffd071");
+    textStyle(BOLD);
+    textSize(11);
+    text("THEME: " + route.mechanic.toUpperCase(),
+      box.x + box.w / 2, box.y + box.h - 14);
+  }
+
+  pop();
+  cursor(ARROW);
 }
 
 function pathDrawEffects() {
@@ -523,6 +730,9 @@ function pathDrawEncounter() {
   if (!pathRun) {
     pathOpen();
   }
+  if (!pathRun || !pathRun.bossId || gameState !== "pathEncounter") {
+    return;
+  }
 
   pathDrawBackdrop();
   const node = pathGetNode(pathRun.pendingNodeId);
@@ -546,7 +756,8 @@ function pathDrawEncounter() {
   fill("#a9e3b4");
   textStyle(BOLD);
   textSize(16);
-  text("FOREST EVENT", width / 2, 105);
+  text(pathGetBossRoute(pathRun.bossId).name.toUpperCase() + " PATH EVENT",
+    width / 2, 105);
 
   fill("#fff0ce");
   textSize(34);
@@ -628,6 +839,7 @@ function pathCancelEncounter() {
 
 function pathDrawVictory() {
   pathDrawBackdrop();
+  const route = pathGetBossRoute(pathRun.bossId);
 
   push();
   textFont("Georgia");
@@ -636,7 +848,7 @@ function pathDrawVictory() {
   fill("#ffe0a0");
   textStyle(BOLD);
   textSize(38);
-  text("The Forest Path Is Complete", width / 2, 210);
+  text("The " + route.name + " Path Is Complete", width / 2, 210);
 
   fill("#e6d5ed");
   textStyle(NORMAL);
@@ -662,6 +874,36 @@ function pathDrawVictory() {
 }
 
 function pathMousePressed() {
+  if (gameState === "pathSelection") {
+    if (pathPointInside(mouseX, mouseY, { x: 24, y: 22, w: 118, h: 38 })) {
+      gameState = "mainMenu";
+      return false;
+    }
+
+    const columns = 3;
+    const cardW = 290;
+    const cardH = 112;
+    const gapX = 25;
+    const gapY = 22;
+    const startX = (width - (columns * cardW + (columns - 1) * gapX)) / 2;
+    const startY = 128;
+    for (let i = 0; i < PATH_BOSS_ROUTES.length; i++) {
+      const box = {
+        x: startX +
+          (i === PATH_BOSS_ROUTES.length - 1 ? 1 : i % columns) *
+            (cardW + gapX),
+        y: startY + Math.floor(i / columns) * (cardH + gapY),
+        w: cardW,
+        h: cardH
+      };
+      if (pathPointInside(mouseX, mouseY, box)) {
+        pathSelectBossRoute(PATH_BOSS_ROUTES[i].id);
+        return false;
+      }
+    }
+    return false;
+  }
+
   if (gameState === "pathMap") {
     if (pathPointInside(mouseX, mouseY, { x: 24, y: 22, w: 118, h: 38 })) {
       gameState = "mainMenu";
