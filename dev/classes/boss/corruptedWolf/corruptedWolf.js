@@ -62,7 +62,7 @@ const CORRUPTED_WOLF_CLASS = {
       "copies": 3,
       "energyCost": 1,
       "damage": 3,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_wolf/combat/corruptedScratch.png",
       "effect": "Deal 3 damage and replicate a corrupted ability.",
       "replicationWeights": {
         "common": 65,
@@ -78,7 +78,7 @@ const CORRUPTED_WOLF_CLASS = {
       "copies": 3,
       "energyCost": 1,
       "damage": 5,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_wolf/combat/hollowBite.png",
       "effect": "Deal 5 damage and replicate a corrupted ability.",
       "replicationWeights": {
         "common": 90,
@@ -94,7 +94,7 @@ const CORRUPTED_WOLF_CLASS = {
       "copies": 3,
       "energyCost": 1,
       "damage": 4,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_wolf/combat/emptyClaw.png",
       "effect": "Deal 4 damage and replicate a corrupted ability.",
       "replicationWeights": {
         "common": 80,
@@ -110,7 +110,7 @@ const CORRUPTED_WOLF_CLASS = {
       "copies": 2,
       "energyCost": 2,
       "damage": 6,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_wolf/combat/twistedFang.png",
       "effect": "Deal 6 damage and replicate a corrupted ability.",
       "replicationWeights": {
         "common": 30,
@@ -126,7 +126,7 @@ const CORRUPTED_WOLF_CLASS = {
       "copies": 2,
       "energyCost": 2,
       "damage": 8,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_wolf/combat/fracturedStrike.png",
       "effect": "Deal 8 damage and replicate a corrupted ability.",
       "replicationWeights": {
         "common": 60,
@@ -142,7 +142,7 @@ const CORRUPTED_WOLF_CLASS = {
       "copies": 2,
       "energyCost": 2,
       "damage": 7,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_wolf/combat/corruptedLunge.png",
       "effect": "Deal 7 damage and replicate a corrupted ability.",
       "replicationWeights": {
         "common": 45,
@@ -158,7 +158,7 @@ const CORRUPTED_WOLF_CLASS = {
       "copies": 2,
       "energyCost": 3,
       "damage": 10,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_wolf/combat/shatteredIdentity.png",
       "effect": "Deal 10 damage and replicate a corrupted ability.",
       "replicationWeights": {
         "common": 10,
@@ -174,7 +174,7 @@ const CORRUPTED_WOLF_CLASS = {
       "copies": 2,
       "energyCost": 3,
       "damage": 12,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_wolf/combat/consumingDarkness.png",
       "effect": "Deal 12 damage and replicate a corrupted ability.",
       "replicationWeights": {
         "common": 25,
@@ -190,7 +190,7 @@ const CORRUPTED_WOLF_CLASS = {
       "copies": 1,
       "energyCost": 4,
       "damage": 15,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_wolf/combat/embodimentOfCorruption.png",
       "effect": "Deal 15 damage and replicate a corrupted ability.",
       "replicationWeights": {
         "common": 0,
@@ -208,7 +208,7 @@ const CORRUPTED_WOLF_CLASS = {
       "rarity": "common",
       "copies": 5,
       "energyGain": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_wolf/energy/corruptedEnergy.png",
       "effect": "Gain 1 Energy."
     },
     {
@@ -217,7 +217,7 @@ const CORRUPTED_WOLF_CLASS = {
       "rarity": "common",
       "copies": 5,
       "energyGain": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_wolf/energy/twistedEnergy.png",
       "effect": "Gain 2 Energy."
     },
     {
@@ -226,7 +226,7 @@ const CORRUPTED_WOLF_CLASS = {
       "rarity": "rare",
       "copies": 3,
       "energyGain": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_wolf/energy/fracturedEnergy.png",
       "effect": "Gain 1 Energy. Shift 10 percentage points from Common to Rare replication.",
       "replicationShift": {
         "from": "common",
@@ -240,7 +240,7 @@ const CORRUPTED_WOLF_CLASS = {
       "rarity": "rare",
       "copies": 3,
       "energyGain": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_wolf/energy/unstableEnergy.png",
       "effect": "Gain 1 Energy. Shift 5 percentage points from Rare to Epic replication.",
       "replicationShift": {
         "from": "rare",
@@ -254,7 +254,7 @@ const CORRUPTED_WOLF_CLASS = {
       "rarity": "epic",
       "copies": 2,
       "energyGain": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_wolf/energy/distortedEssence.png",
       "effect": "Gain 2 Energy. Shift 15 percentage points from Common to Epic replication.",
       "replicationShift": {
         "from": "common",
@@ -268,7 +268,7 @@ const CORRUPTED_WOLF_CLASS = {
       "rarity": "legendary",
       "copies": 2,
       "energyGain": 3,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_wolf/energy/essenceOfCorruption.png",
       "effect": "Gain 3 Energy. Shift 5 percentage points from Epic to Legendary replication.",
       "replicationShift": {
         "from": "epic",

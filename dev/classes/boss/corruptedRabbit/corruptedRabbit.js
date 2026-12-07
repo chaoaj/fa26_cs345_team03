@@ -45,7 +45,7 @@ const CORRUPTED_RABBIT_CLASS = {
       "rarity": "common",
       "copies": 3,
       "energyCost": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_rabbit/combat/venomousScratch.png",
       "effect": "Deal 2 damage and apply 3 Leeching Poison."
     },
     {
@@ -54,7 +54,7 @@ const CORRUPTED_RABBIT_CLASS = {
       "rarity": "common",
       "copies": 3,
       "energyCost": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_rabbit/combat/toxicBite.png",
       "effect": "Apply 5 Leeching Poison."
     },
     {
@@ -63,7 +63,7 @@ const CORRUPTED_RABBIT_CLASS = {
       "rarity": "common",
       "copies": 3,
       "energyCost": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_rabbit/combat/creepingInfection.png",
       "effect": "Apply 4 Leeching Poison."
     },
     {
@@ -72,7 +72,7 @@ const CORRUPTED_RABBIT_CLASS = {
       "rarity": "rare",
       "copies": 2,
       "energyCost": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_rabbit/combat/infectiousWound.png",
       "effect": "Apply 8 Leeching Poison."
     },
     {
@@ -81,7 +81,7 @@ const CORRUPTED_RABBIT_CLASS = {
       "rarity": "rare",
       "copies": 2,
       "energyCost": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_rabbit/combat/parasiticFang.png",
       "effect": "Deal 3 damage and apply 6 Leeching Poison."
     },
     {
@@ -90,7 +90,7 @@ const CORRUPTED_RABBIT_CLASS = {
       "rarity": "rare",
       "copies": 2,
       "energyCost": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_rabbit/combat/toxicInfestation.png",
       "effect": "Apply 9 Leeching Poison."
     },
     {
@@ -99,7 +99,7 @@ const CORRUPTED_RABBIT_CLASS = {
       "rarity": "epic",
       "copies": 2,
       "energyCost": 3,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_rabbit/combat/festeringInfection.png",
       "effect": "Apply 12 Leeching Poison."
     },
     {
@@ -108,7 +108,7 @@ const CORRUPTED_RABBIT_CLASS = {
       "rarity": "epic",
       "copies": 2,
       "energyCost": 3,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_rabbit/combat/parasiticBloom.png",
       "effect": "Apply 15 Leeching Poison."
     },
     {
@@ -117,7 +117,7 @@ const CORRUPTED_RABBIT_CLASS = {
       "rarity": "legendary",
       "copies": 1,
       "energyCost": 4,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_rabbit/combat/corruptedVenom.png",
       "effect": "Apply 20 Leeching Poison."
     }
   ],
@@ -129,7 +129,7 @@ const CORRUPTED_RABBIT_CLASS = {
       "rarity": "common",
       "copies": 5,
       "energyGain": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_rabbit/energy/corruptedEnergy.png",
       "effect": "Gain 1 Energy."
     },
     {
@@ -138,7 +138,7 @@ const CORRUPTED_RABBIT_CLASS = {
       "rarity": "common",
       "copies": 5,
       "energyGain": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_rabbit/energy/twistedEnergy.png",
       "effect": "Gain 2 Energy."
     },
     {
@@ -147,7 +147,7 @@ const CORRUPTED_RABBIT_CLASS = {
       "rarity": "rare",
       "copies": 3,
       "energyGain": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_rabbit/energy/infectiousEnergy.png",
       "effect": "Gain 1 Energy and apply 1 Leeching Poison."
     },
     {
@@ -156,7 +156,7 @@ const CORRUPTED_RABBIT_CLASS = {
       "rarity": "rare",
       "copies": 3,
       "energyGain": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_rabbit/energy/parasiticEnergy.png",
       "effect": "Gain 1 Energy. Your next combat card applies 2 additional Leeching Poison."
     },
     {
@@ -165,7 +165,7 @@ const CORRUPTED_RABBIT_CLASS = {
       "rarity": "epic",
       "copies": 2,
       "energyGain": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_rabbit/energy/festeringEssence.png",
       "effect": "Gain 2 Energy and apply 3 Leeching Poison."
     },
     {
@@ -174,7 +174,7 @@ const CORRUPTED_RABBIT_CLASS = {
       "rarity": "legendary",
       "copies": 2,
       "energyGain": 3,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_rabbit/energy/ravenousEssence.png",
       "effect": "Gain 3 Energy. Your next combat card applies 5 additional Leeching Poison."
     }
   ]

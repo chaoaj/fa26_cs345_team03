@@ -48,7 +48,7 @@ const CORRUPTED_BIRD_CLASS = {
       "rarity": "common",
       "copies": 3,
       "energyCost": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_bird/combat/rapidPeck.png",
       "effect": "Deal 5 damage."
     },
     {
@@ -57,7 +57,7 @@ const CORRUPTED_BIRD_CLASS = {
       "rarity": "common",
       "copies": 3,
       "energyCost": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_bird/combat/swiftTalons.png",
       "effect": "Deal 8 damage."
     },
     {
@@ -66,7 +66,7 @@ const CORRUPTED_BIRD_CLASS = {
       "rarity": "common",
       "copies": 3,
       "energyCost": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_bird/combat/restfulFlight.png",
       "effect": "Restore 5 Sanity and activate Flight."
     },
     {
@@ -75,7 +75,7 @@ const CORRUPTED_BIRD_CLASS = {
       "rarity": "rare",
       "copies": 2,
       "energyCost": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_bird/combat/swoopingStrike.png",
       "effect": "Deal 12 damage."
     },
     {
@@ -84,7 +84,7 @@ const CORRUPTED_BIRD_CLASS = {
       "rarity": "rare",
       "copies": 2,
       "energyCost": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_bird/combat/soaringRecovery.png",
       "effect": "Restore 10 Sanity and activate Flight."
     },
     {
@@ -93,7 +93,7 @@ const CORRUPTED_BIRD_CLASS = {
       "rarity": "rare",
       "copies": 2,
       "energyCost": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_bird/combat/retaliatingTalons.png",
       "effect": "Deal 14 damage."
     },
     {
@@ -102,7 +102,7 @@ const CORRUPTED_BIRD_CLASS = {
       "rarity": "epic",
       "copies": 2,
       "energyCost": 3,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_bird/combat/divingAssault.png",
       "effect": "Deal 18 damage."
     },
     {
@@ -111,7 +111,7 @@ const CORRUPTED_BIRD_CLASS = {
       "rarity": "epic",
       "copies": 2,
       "energyCost": 3,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_bird/combat/peacefulSkies.png",
       "effect": "Restore 20 Sanity and activate Flight."
     },
     {
@@ -120,7 +120,7 @@ const CORRUPTED_BIRD_CLASS = {
       "rarity": "legendary",
       "copies": 1,
       "energyCost": 4,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_bird/combat/desperateEscape.png",
       "effect": "Restore 35 Sanity and activate Flight."
     }
   ],
@@ -132,7 +132,7 @@ const CORRUPTED_BIRD_CLASS = {
       "rarity": "common",
       "copies": 5,
       "energyGain": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_bird/energy/corruptedEnergy.png",
       "effect": "Gain 1 Energy."
     },
     {
@@ -141,7 +141,7 @@ const CORRUPTED_BIRD_CLASS = {
       "rarity": "common",
       "copies": 5,
       "energyGain": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_bird/energy/twistedEnergy.png",
       "effect": "Gain 2 Energy."
     },
     {
@@ -150,7 +150,7 @@ const CORRUPTED_BIRD_CLASS = {
       "rarity": "rare",
       "copies": 3,
       "energyGain": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_bird/energy/featheredEnergy.png",
       "effect": "Gain 1 Energy. Your next damaging combat card deals 2 additional damage."
     },
     {
@@ -159,7 +159,7 @@ const CORRUPTED_BIRD_CLASS = {
       "rarity": "rare",
       "copies": 3,
       "energyGain": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_bird/energy/swiftEnergy.png",
       "effect": "Gain 1 Energy. Your next damaging combat card deals 4 additional damage."
     },
     {
@@ -168,7 +168,7 @@ const CORRUPTED_BIRD_CLASS = {
       "rarity": "epic",
       "copies": 2,
       "energyGain": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_bird/energy/soaringEssence.png",
       "effect": "Gain 2 Energy. Your next healing combat card restores 5 additional Sanity."
     },
     {
@@ -177,7 +177,7 @@ const CORRUPTED_BIRD_CLASS = {
       "rarity": "legendary",
       "copies": 2,
       "energyGain": 3,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_bird/energy/windborneSpirit.png",
       "effect": "Gain 3 Energy. Your next healing combat card restores 10 additional Sanity."
     }
   ]

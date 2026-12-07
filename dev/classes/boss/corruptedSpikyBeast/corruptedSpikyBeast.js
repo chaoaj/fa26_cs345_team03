@@ -47,7 +47,7 @@ const CORRUPTED_SPIKY_BEAST_CLASS = {
       "rarity": "common",
       "copies": 3,
       "energyCost": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_spiky_beast/combat/spikeGrowth.png",
       "effect": "Gain 15 Spikes."
     },
     {
@@ -56,7 +56,7 @@ const CORRUPTED_SPIKY_BEAST_CLASS = {
       "rarity": "common",
       "copies": 3,
       "energyCost": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_spiky_beast/combat/barbedStrike.png",
       "effect": "Deal 5 damage and gain 10 Spikes."
     },
     {
@@ -65,7 +65,7 @@ const CORRUPTED_SPIKY_BEAST_CLASS = {
       "rarity": "common",
       "copies": 3,
       "energyCost": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_spiky_beast/combat/jaggedClaw.png",
       "effect": "Deal 10 damage."
     },
     {
@@ -74,7 +74,7 @@ const CORRUPTED_SPIKY_BEAST_CLASS = {
       "rarity": "rare",
       "copies": 2,
       "energyCost": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_spiky_beast/combat/hardenedCarapace.png",
       "effect": "Gain 35 Spikes."
     },
     {
@@ -83,7 +83,7 @@ const CORRUPTED_SPIKY_BEAST_CLASS = {
       "rarity": "rare",
       "copies": 2,
       "energyCost": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_spiky_beast/combat/piercingCharge.png",
       "effect": "Deal 12 damage and gain 15 Spikes."
     },
     {
@@ -92,7 +92,7 @@ const CORRUPTED_SPIKY_BEAST_CLASS = {
       "rarity": "rare",
       "copies": 2,
       "energyCost": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_spiky_beast/combat/corruptedCoating.png",
       "effect": "Convert all Spikes into Corrupted Spikes."
     },
     {
@@ -101,7 +101,7 @@ const CORRUPTED_SPIKY_BEAST_CLASS = {
       "rarity": "epic",
       "copies": 2,
       "energyCost": 3,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_spiky_beast/combat/jaggedAssault.png",
       "effect": "Deal 20 damage and gain 20 Spikes."
     },
     {
@@ -110,7 +110,7 @@ const CORRUPTED_SPIKY_BEAST_CLASS = {
       "rarity": "epic",
       "copies": 2,
       "energyCost": 3,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_spiky_beast/combat/toxicCarapace.png",
       "effect": "Gain 25 Spikes, then convert all Spikes into Corrupted Spikes."
     },
     {
@@ -119,7 +119,7 @@ const CORRUPTED_SPIKY_BEAST_CLASS = {
       "rarity": "legendary",
       "copies": 1,
       "energyCost": 4,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_spiky_beast/combat/corruptedEvolution.png",
       "effect": "Gain 50 Spikes, then convert all Spikes into Corrupted Spikes."
     }
   ],
@@ -131,7 +131,7 @@ const CORRUPTED_SPIKY_BEAST_CLASS = {
       "rarity": "common",
       "copies": 5,
       "energyGain": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_spiky_beast/energy/corruptedEnergy.png",
       "effect": "Gain 1 Energy."
     },
     {
@@ -140,7 +140,7 @@ const CORRUPTED_SPIKY_BEAST_CLASS = {
       "rarity": "common",
       "copies": 5,
       "energyGain": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_spiky_beast/energy/twistedEnergy.png",
       "effect": "Gain 2 Energy."
     },
     {
@@ -149,7 +149,7 @@ const CORRUPTED_SPIKY_BEAST_CLASS = {
       "rarity": "rare",
       "copies": 3,
       "energyGain": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_spiky_beast/energy/barbedEnergy.png",
       "effect": "Gain 1 Energy and 5 Spikes."
     },
     {
@@ -158,7 +158,7 @@ const CORRUPTED_SPIKY_BEAST_CLASS = {
       "rarity": "rare",
       "copies": 3,
       "energyGain": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_spiky_beast/energy/jaggedEnergy.png",
       "effect": "Gain 1 Energy and 10 Spikes."
     },
     {
@@ -167,7 +167,7 @@ const CORRUPTED_SPIKY_BEAST_CLASS = {
       "rarity": "epic",
       "copies": 2,
       "energyGain": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_spiky_beast/energy/hardenedEssence.png",
       "effect": "Gain 2 Energy and 15 Spikes."
     },
     {
@@ -176,7 +176,7 @@ const CORRUPTED_SPIKY_BEAST_CLASS = {
       "rarity": "legendary",
       "copies": 2,
       "energyGain": 3,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_spiky_beast/energy/primalCarapace.png",
       "effect": "Gain 3 Energy and 25 Spikes."
     }
   ]

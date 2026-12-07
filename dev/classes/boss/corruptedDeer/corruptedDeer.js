@@ -40,7 +40,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "common",
       "copies": 3,
       "energyCost": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/combat/thornStrike.png",
       "effect": "Deal 12 damage."
     },
     {
@@ -49,7 +49,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "common",
       "copies": 3,
       "energyCost": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/combat/twistedBlessing.png",
       "effect": "Attempt to restore 15 Sanity to the enemy, dealing 15 damage instead."
     },
     {
@@ -58,7 +58,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "common",
       "copies": 3,
       "energyCost": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/combat/witheringTouch.png",
       "effect": "Deal 8 damage and apply Withering to the enemy."
     },
     {
@@ -67,7 +67,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "rare",
       "copies": 2,
       "energyCost": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/combat/corruptedRestoration.png",
       "effect": "Attempt to restore 25 Sanity to yourself."
     },
     {
@@ -76,7 +76,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "rare",
       "copies": 2,
       "energyCost": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/combat/hollowBlessing.png",
       "effect": "Deal 20 damage and apply Withering to yourself."
     },
     {
@@ -85,7 +85,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "rare",
       "copies": 2,
       "energyCost": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/combat/blightedAntlers.png",
       "effect": "Deal 25 damage."
     },
     {
@@ -94,7 +94,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "epic",
       "copies": 2,
       "energyCost": 3,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/combat/desecratedGrove.png",
       "effect": "Deal 30 damage and apply Withering to yourself and the enemy."
     },
     {
@@ -103,7 +103,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "epic",
       "copies": 1,
       "energyCost": 3,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/combat/falseSalvation.png",
       "effect": "Attempt to restore 50 Sanity to yourself."
     },
     {
@@ -112,7 +112,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "legendary",
       "copies": 1,
       "energyCost": 4,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/combat/naturesBetrayal.png",
       "effect": "Deal 45 damage and apply Withering to the enemy."
     },
     {
@@ -121,7 +121,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "legendary",
       "copies": 1,
       "energyCost": 4,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/combat/finalBenediction.png",
       "effect": "Attempt to restore 75 Sanity to yourself."
     }
   ],
@@ -133,7 +133,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "common",
       "copies": 5,
       "energyGain": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/energy/corruptedEnergy.png",
       "effect": "Gain 1 Energy."
     },
     {
@@ -142,7 +142,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "common",
       "copies": 5,
       "energyGain": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/energy/twistedEnergy.png",
       "effect": "Gain 2 Energy."
     },
     {
@@ -151,7 +151,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "rare",
       "copies": 3,
       "energyGain": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/energy/decayingSpirit.png",
       "effect": "Gain 1 Energy. Attempt to restore 5 Sanity to yourself."
     },
     {
@@ -160,7 +160,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "rare",
       "copies": 3,
       "energyGain": 1,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/energy/hollowSpirit.png",
       "effect": "Gain 1 Energy. Your next damaging combat card deals 5 additional damage."
     },
     {
@@ -169,7 +169,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "epic",
       "copies": 2,
       "energyGain": 2,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/energy/blightedEssence.png",
       "effect": "Gain 2 Energy. If the enemy has Withering, deal 5 damage."
     },
     {
@@ -178,7 +178,7 @@ const CORRUPTED_DEER_CLASS = {
       "rarity": "legendary",
       "copies": 2,
       "energyGain": 3,
-      "image": null,
+      "image": "assets/cards/boss/corrupted_deer/energy/forsakenBlessing.png",
       "effect": "Gain 3 Energy. Attempt to restore 15 Sanity to yourself."
     }
   ]
