@@ -86,7 +86,6 @@ function preload() {
 }
 
 function setup() {
-  MusicManager.update("combat");
 
   const params = new URLSearchParams(window.location.search);
   const pathBossParam = params.get("pathBoss");
@@ -487,6 +486,15 @@ function shakeScreen(amount) {
 }
 
 function draw() {
+  // Boss music is reserved for actual boss encounters.
+  // Minions and regular encounters use adventure music.
+  const musicBossId =
+    activeBoss && enemy && !enemy.isPathMinion
+      ? activeBoss.id
+      : null;
+
+  MusicManager.update("combat", musicBossId);
+
   push(); // everything until the matching pop() can shake
   if (shakeAmount > 0.5) {
     translate(random(-shakeAmount, shakeAmount), random(-shakeAmount, shakeAmount));
