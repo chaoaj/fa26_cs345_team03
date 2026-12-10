@@ -101,9 +101,15 @@ function setup() {
   loadingSetup();
 
   // Returning from combat with ?profile=id: skip the start screen
-  const profileId = new URLSearchParams(window.location.search).get("profile");
+  const params = new URLSearchParams(window.location.search);
+  const profileId = params.get("profile");
   if (profileId) {
-    enterProfileMainMenu(profiles.find(p => p && p.id === profileId));
+    const entered = enterProfileMainMenu(profiles.find(p => p && p.id === profileId));
+    // A finished (or fled) adventure battle returns to the path screens,
+    // not the main menu: victory, encounter victory or defeat.
+    if (entered && params.has("pathResult")) {
+      pathOpen();
+    }
   }
 }
 

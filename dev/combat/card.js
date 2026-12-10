@@ -135,7 +135,8 @@ class Card {
       strokeWeight(3);
       rect(this.x, this.y, size.w, size.h, 8);
       drawingContext.shadowBlur = 0;
-      if (this.isPathMinion) {
+      // Name plate for every enemy with artwork (minions and bosses).
+      {
         noStroke();
         fill(20, 12, 30, 220);
         rect(this.x, this.y + size.h / 2 - 18, size.w, 34, 4);

@@ -9,11 +9,11 @@ const PATH_NODE_H = 62;
 const PATH_BOSS_ROUTES = [
   { id:"corruptedBear", name:"Corrupted Bear", title:"CORRUPTED BEAR", boss:"The Ruined Guardian", minionId:"hollowclaw", minion:"Hollowclaw", mechanic:"Decay", description:"Rotten guardians spread Decay.", background:"assets/boss-backgrounds/bear-battle-background.png" },
   { id:"corruptedOwl", name:"Corrupted Owl", title:"CORRUPTED OWL", boss:"The Fallen Watcher", minionId:"duskwatch", minion:"Duskwatch", mechanic:"Exhaustion", description:"Night hunters exhaust their prey.", background:"assets/boss-backgrounds/owl-battle-background.png" },
-  { id:"corruptedRabbit", name:"Corrupted Rabbit", title:"CORRUPTED RABBIT", boss:"The Hollowclaw", minionId:"shadowfoot", minion:"Shadowfoot", mechanic:"Leeching Poison", description:"Poisoned minions drain their prey.", background:"assets/boss-backgrounds/rabbit-battle-background.png" },
+  { id:"corruptedRabbit", name:"Corrupted Rabbit", title:"CORRUPTED RABBIT", boss:"The Ravenous Sibling", minionId:"shadowfoot", minion:"Shadowfoot", mechanic:"Leeching Poison", description:"Poisoned minions drain their prey.", background:"assets/boss-backgrounds/rabbit-battle-background.png" },
   { id:"corruptedDeer", name:"Corrupted Deer", title:"CORRUPTED DEER", boss:"The Hollow Saint", minionId:"witheredFawn", minion:"Withered Fawn", mechanic:"Withering", description:"Withered creatures sap Sanity.", background:"assets/boss-backgrounds/deer-battle-background.png" },
   { id:"corruptedSpikyBeast", name:"Corrupted Spiky Beast", title:"SPIKY BEAST", boss:"The Blighted Carapace", minionId:"thornback", minion:"Thornback", mechanic:"Spikes", description:"Spiked beasts punish attacks.", background:"assets/boss-backgrounds/spiky-beast-battle-background.png" },
-  { id:"corruptedBird", name:"Corrupted Bird", title:"CORRUPTED BIRD", boss:"The Blighted Songbird", minionId:"blightedSongbird", minion:"Blighted Songbird", mechanic:"Flight", description:"Fliers evade direct attacks.", background:"assets/boss-backgrounds/small-bird-battle-background.png" },
-  { id:"corruptedWolf", name:"Corrupted Wolf", title:"CORRUPTED WOLF", boss:"The Duskfang", minionId:"duskfang", minion:"Duskfang", mechanic:"Corruption", description:"Pack hunters spread corruption.", background:"assets/boss-backgrounds/wolf-battle-background.png" }
+  { id:"corruptedBird", name:"Corrupted Bird", title:"CORRUPTED BIRD", boss:"The Cowardly Wretch", minionId:"blightedSongbird", minion:"Blighted Songbird", mechanic:"Flight", description:"Fliers evade direct attacks.", background:"assets/boss-backgrounds/small-bird-battle-background.png" },
+  { id:"corruptedWolf", name:"Corrupted Wolf", title:"CORRUPTED WOLF", boss:"The Embodiment of Corruption", minionId:"duskfang", minion:"Duskfang", mechanic:"Corruption", description:"Pack hunters spread corruption.", background:"assets/boss-backgrounds/wolf-battle-background.png" }
 ];
 
 // Combat node descriptions use {minion}; one minion is fought per encounter.
@@ -258,11 +258,10 @@ function pathOpen() {
 function pathStartNewRun(classId = getSelectedClassId(), territoryId = null, deckSnapshot = null) {
   if (!selectedProfile) return false;
   const resolvedClass = PATH_CLASS_IDS.includes(classId) ? classId : getSelectedClassId();
-  const territory = territoryId || (
-    resolvedClass === "bear" ? "corruptedBear" :
-    resolvedClass === "owl" ? "corruptedOwl" :
-    resolvedClass === "bunny" ? "corruptedRabbit" : "corruptedDeer"
-  );
+  // Without an explicit territory, continue with the next undefeated one.
+  const territory = territoryId ||
+    (typeof getNextTerritory === "function" && getNextTerritory(selectedProfile)) ||
+    "corruptedBear";
   if (typeof isTerritoryUnlocked !== "function" ||
       !isTerritoryUnlocked(selectedProfile, territory)) return false;
 
@@ -1101,7 +1100,7 @@ function pathDrawVictory() {
   }
   const route = pathGetBossRoute(pathRun.bossId);
   const buttons = [
-    [PATH_RESULT_BUTTONS.primary, "NEW PATH"],
+    [PATH_RESULT_BUTTONS.primary, pathNextTerritoryId() ? "NEXT TERRITORY" : "NEW PATH"],
     [PATH_RESULT_BUTTONS.secondary, "MAIN MENU"]
   ];
   if (route.id === "corruptedWolf") {
@@ -1134,6 +1133,29 @@ function pathDrawDefeat() {
     [PATH_RESULT_BUTTONS.primary, "NEW PATH"],
     [PATH_RESULT_BUTTONS.secondary, "MAIN MENU"]
   ]);
+}
+
+// The territory that follows the one just completed, if it is now unlocked.
+function pathNextTerritoryId() {
+  if (!pathRun || pathRun.status !== "completed" || !selectedProfile ||
+      typeof getNextTerritory !== "function") return null;
+  const next = getNextTerritory(selectedProfile, pathRun.bossId);
+  return next && next !== pathRun.bossId ? next : null;
+}
+
+// After a boss victory, go straight on to the next territory's path with the
+// same class and deck. Falls back to territory selection when none is left.
+function pathStartNextTerritory() {
+  const next = pathNextTerritoryId();
+  if (!next) {
+    pathClearTemporaryRun();
+    adventureResult = null;
+    gameState = "pathSelection";
+    return false;
+  }
+  const classId = pathRun.classId;
+  const deck = JSON.parse(JSON.stringify(pathRun.deckSnapshot));
+  return pathStartNewRun(classId, next, deck);
 }
 
 // "End Adventure?" / "Restart Adventure?" modal, drawn over the current screen.
@@ -1261,7 +1283,16 @@ function pathMousePressed() {
     return false;
   }
 
-  if (gameState==="pathVictory" || gameState==="pathDefeat") {
+  if (gameState==="pathVictory") {
+    if (pathPointInside(mouseX,mouseY,PATH_RESULT_BUTTONS.primary)) {
+      pathStartNextTerritory();
+    } else if (pathPointInside(mouseX,mouseY,PATH_RESULT_BUTTONS.secondary)) {
+      pathEndAdventure();
+    }
+    return false;
+  }
+
+  if (gameState==="pathDefeat") {
     if (pathPointInside(mouseX,mouseY,PATH_RESULT_BUTTONS.primary)) {
       pathClearTemporaryRun();
       adventureResult = null;

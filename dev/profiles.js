@@ -133,18 +133,10 @@ function createProfile(slot, name) {
 // =====================================================
 // TERRITORY PROGRESSION (issue #42, tiered unlocks)
 // =====================================================
-// Stage 1: each class grants its starting territory; the first victory
-//          against any starting boss unlocks all four starting territories.
-// Stage 2: four distinct starting-boss victories unlock Spiky Beast and Bird.
-// Stage 3: six distinct preceding-boss victories unlock Wolf.
-// Repeat victories against one boss never substitute for distinct bosses.
-
-const GLOBAL_STARTING_TERRITORY_BY_CLASS = Object.freeze({
-  bear:"corruptedBear",
-  owl:"corruptedOwl",
-  bunny:"corruptedRabbit",
-  wolf:"corruptedDeer"
-});
+// Territories unlock in a fixed order. Every new profile starts with only
+// Corrupted Bear; defeating a territory's boss unlocks the next territory:
+// Bear -> Owl -> Rabbit -> Deer -> Spiky Beast -> Bird -> Wolf.
+// Defeated territories stay unlocked so they can be replayed.
 
 const GLOBAL_TERRITORY_BOSS_IDS = Object.freeze([
   "corruptedBear","corruptedOwl","corruptedRabbit","corruptedDeer",
@@ -180,9 +172,8 @@ function countDefeated(progression, bossIds) {
   return bossIds.filter(id => progression.defeatedBosses.includes(id)).length;
 }
 
-// Derives unlocks from permanent data. Starting territories that were granted
-// by class selection are kept; advanced and final territories are only ever
-// derived from distinct boss victories, so stale saved data cannot skip tiers.
+// Derives unlocks only from defeated bosses, so stale or edited saved unlock
+// lists can never skip ahead in the territory order.
 function normalizeProfileProgression(profile) {
   if (!profile) return null;
   if (!profile.progression || typeof profile.progression !== "object") {
@@ -194,27 +185,10 @@ function normalizeProfileProgression(profile) {
     ...(Array.isArray(profile.defeatedBosses) ? profile.defeatedBosses : [])
   ])].filter(id => GLOBAL_TERRITORY_BOSS_IDS.includes(id));
 
-  const storedUnlocks = Array.isArray(progression.unlockedTerritories)
-    ? progression.unlockedTerritories
-    : [];
-  const unlocked = new Set(
-    storedUnlocks.filter(id => GLOBAL_STARTING_BOSS_IDS.includes(id))
-  );
-  const classTerritory = GLOBAL_STARTING_TERRITORY_BY_CLASS[profile.selectedClassId];
-  if (classTerritory) unlocked.add(classTerritory);
-  if (countDefeated(progression, GLOBAL_STARTING_BOSS_IDS) >= 1) {
-    GLOBAL_STARTING_BOSS_IDS.forEach(id => unlocked.add(id));
-  }
-  if (countDefeated(progression, GLOBAL_STARTING_BOSS_IDS) ===
-      GLOBAL_STARTING_BOSS_IDS.length) {
-    GLOBAL_ADVANCED_BOSS_IDS.forEach(id => unlocked.add(id));
-  }
-  if (countDefeated(progression, GLOBAL_PRE_FINAL_BOSS_IDS) ===
-      GLOBAL_PRE_FINAL_BOSS_IDS.length) {
-    unlocked.add(GLOBAL_FINAL_BOSS_ID);
-  }
-  progression.unlockedTerritories = GLOBAL_TERRITORY_BOSS_IDS
-    .filter(id => unlocked.has(id));
+  progression.unlockedTerritories = GLOBAL_TERRITORY_BOSS_IDS.filter((id, index) =>
+    index === 0 ||
+    progression.defeatedBosses.includes(id) ||
+    progression.defeatedBosses.includes(GLOBAL_TERRITORY_BOSS_IDS[index - 1]));
   progression.territoryCompletions = Number(progression.territoryCompletions) || 0;
   progression.storyCompleted = progression.storyCompleted === true ||
     progression.defeatedBosses.includes(GLOBAL_FINAL_BOSS_ID);
@@ -222,16 +196,24 @@ function normalizeProfileProgression(profile) {
   return progression;
 }
 
-// Selecting a class grants access to its associated starting territory.
+// Classes no longer grant territories (every profile starts at Corrupted
+// Bear). Kept so existing callers keep working.
 function grantClassTerritory(profile, classId) {
-  const territoryId = GLOBAL_STARTING_TERRITORY_BY_CLASS[classId];
-  if (!profile || !territoryId) return false;
-  const progression = normalizeProfileProgression(profile);
-  if (!progression.unlockedTerritories.includes(territoryId)) {
-    progression.unlockedTerritories.push(territoryId);
-  }
+  if (!profile || !PROFILE_CLASS_IDS.includes(classId)) return false;
   normalizeProfileProgression(profile);
   return true;
+}
+
+// The territory the player should face next: the first one in order whose
+// boss is still undefeated, or null once every territory has been beaten.
+function getNextTerritory(profile, afterTerritoryId = null) {
+  if (!profile) return null;
+  const progression = normalizeProfileProgression(profile);
+  if (afterTerritoryId) {
+    const next = GLOBAL_TERRITORY_BOSS_IDS[GLOBAL_TERRITORY_BOSS_IDS.indexOf(afterTerritoryId) + 1];
+    if (next && progression.unlockedTerritories.includes(next)) return next;
+  }
+  return GLOBAL_TERRITORY_BOSS_IDS.find(id => !progression.defeatedBosses.includes(id)) || null;
 }
 
 function isTerritoryUnlocked(profile, territoryId) {
@@ -240,21 +222,12 @@ function isTerritoryUnlocked(profile, territoryId) {
 }
 
 // Human-readable prerequisite for a locked territory (null when unlocked).
+// Never names the locked territory or its boss.
 function getTerritoryPrerequisite(profile, territoryId) {
   if (!profile || isTerritoryUnlocked(profile, territoryId)) return null;
-  const progression = normalizeProfileProgression(profile);
-  if (GLOBAL_STARTING_BOSS_IDS.includes(territoryId)) {
-    return "Select its class, or defeat any starting boss";
-  }
-  if (GLOBAL_ADVANCED_BOSS_IDS.includes(territoryId)) {
-    return `Defeat all four starting bosses (${countDefeated(
-      progression, GLOBAL_STARTING_BOSS_IDS)}/4)`;
-  }
-  if (territoryId === GLOBAL_FINAL_BOSS_ID) {
-    return `Defeat all six preceding bosses (${countDefeated(
-      progression, GLOBAL_PRE_FINAL_BOSS_IDS)}/6)`;
-  }
-  return "Locked";
+  const index = GLOBAL_TERRITORY_BOSS_IDS.indexOf(territoryId);
+  if (index < 0) return "Locked";
+  return `Defeat the previous territory's boss (territory ${index}/${GLOBAL_TERRITORY_BOSS_IDS.length})`;
 }
 
 // Records exactly one territory completion per run. Returns true when the

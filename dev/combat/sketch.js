@@ -90,6 +90,8 @@ let pathHandoffRejected = false;
 
 let combatActionToken = 0;
 let combatOutcome = null; // "won" or "lost", set once by finishCombat()
+let bossIntroTimer = 0;    // frames left on the boss name banner
+const BOSS_INTRO_FRAMES = 210;
 
 function preload() {
   preloadBossBackgrounds();
@@ -313,6 +315,7 @@ function startBattle() {
     enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
   } else if (activeBoss) {
     enemy = createBossEnemy(activeBoss);
+    bossIntroTimer = BOSS_INTRO_FRAMES; // announce the boss by name
   } else {
     enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
   }
@@ -713,6 +716,7 @@ function draw() {
   }
 
   drawTutorial();
+  drawBossIntro();
 
   if (!aimingCard) {
     drawGameCursor(getCursorMode());
@@ -1360,6 +1364,29 @@ function finishCombat(outcome) {
 
   // Stop ongoing combat actions.
   busy = false;
+}
+
+// Banner naming the boss at the start of a boss fight; fades out on its own.
+function drawBossIntro() {
+  if (bossIntroTimer <= 0 || !activeBoss || !enemy || enemy.isPathMinion) return;
+  bossIntroTimer--;
+  const shown = BOSS_INTRO_FRAMES - bossIntroTimer;
+  const alpha = 255 * Math.min(1, shown / 20, bossIntroTimer / 40);
+  push();
+  rectMode(CORNER);
+  noStroke();
+  fill(15, 8, 24, alpha * 0.8);
+  rect(0, height / 2 - 70, width, 140);
+  textFont("Georgia");
+  textAlign(CENTER, CENTER);
+  fill(233, 155, 155, alpha);
+  textStyle(BOLD);
+  textSize(18);
+  text("BOSS BATTLE", width / 2, height / 2 - 36);
+  fill(255, 224, 160, alpha);
+  textSize(44);
+  text(enemy.name, width / 2, height / 2 + 12);
+  pop();
 }
 
 function drawPathReturnButton() {

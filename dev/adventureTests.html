@@ -92,61 +92,51 @@
       // ---------------------------------------------------------------
       // Territory selection and permanent progression
       // ---------------------------------------------------------------
-      test("Class selection grants its own starting territory only", () => {
-        const expected = { bear:"corruptedBear", owl:"corruptedOwl", bunny:"corruptedRabbit", wolf:"corruptedDeer" };
-        for (const [classId, territory] of Object.entries(expected)) {
+      const ORDER = [...STARTING, ...ADVANCED, "corruptedWolf"];
+
+      test("Every new profile starts with only Corrupted Bear, whatever its class", () => {
+        for (const classId of ["bear","owl","bunny","wolf"]) {
           const profile = makeProfile("class-" + classId, classId);
-          assert(isTerritoryUnlocked(profile, territory), classId + " should unlock " + territory);
-          const others = STARTING.filter(id => id !== territory);
-          assert(others.every(id => !isTerritoryUnlocked(profile, id)), classId + " should not unlock other starting territories");
-          assert(!isTerritoryUnlocked(profile, "corruptedWolf"), "Wolf class must not grant the Wolf boss territory");
+          assert(isTerritoryUnlocked(profile, "corruptedBear"), classId + " starts at Corrupted Bear");
+          assert(ORDER.slice(1).every(id => !isTerritoryUnlocked(profile, id)), classId + " has nothing else unlocked");
+          assert(getNextTerritory(profile) === "corruptedBear", classId + " faces Corrupted Bear first");
         }
       });
 
-      test("Selecting another class adds its territory and keeps earlier grants", () => {
+      test("Changing class never unlocks a territory", () => {
         const profile = makeProfile("switch", "bear");
         profiles = [profile];
         selectedProfile = profile;
         assert(setSelectedClassId("owl"), "class change should save");
-        assert(isTerritoryUnlocked(profile, "corruptedOwl") && isTerritoryUnlocked(profile, "corruptedBear"),
-          "Bear and Owl should both be available");
+        assert(!isTerritoryUnlocked(profile, "corruptedOwl"), "Owl class does not unlock Corrupted Owl");
         assert(PROFILE_CLASS_IDS.length === 4, "All four classes remain selectable");
       });
 
-      test("First starting boss victory unlocks all four starting territories", () => {
-        const profile = makeProfile("first-win", "owl");
-        assert(win(profile, "corruptedOwl", "run-1", "owl"), "victory should record");
-        assert(STARTING.every(id => isTerritoryUnlocked(profile, id)), "all starting territories unlocked");
-        assert(ADVANCED.every(id => !isTerritoryUnlocked(profile, id)), "advanced remain locked");
+      test("Each boss victory unlocks exactly the next territory in order", () => {
+        const profile = makeProfile("linear");
+        ORDER.forEach((id, i) => {
+          assert(getNextTerritory(profile) === id, "next territory should be " + id);
+          assert(ORDER.slice(i + 1).every(later => !isTerritoryUnlocked(profile, later)), "nothing past " + id + " unlocked");
+          assert(win(profile, id, "linear-" + i), "win " + id);
+          if (ORDER[i + 1]) {
+            assert(isTerritoryUnlocked(profile, ORDER[i + 1]), ORDER[i + 1] + " unlocked after " + id);
+            assert(getNextTerritory(profile, id) === ORDER[i + 1], "victory leads on to " + ORDER[i + 1]);
+          }
+        });
+        assert(getNextTerritory(profile) === null, "nothing left after all seven");
+        assert(profile.progression.storyCompleted, "story completed");
+        assert(ORDER.every(id => isTerritoryUnlocked(profile, id)), "every territory stays replayable");
+        assert(profile.achievements.includes("Woodland Protector") &&
+          profile.achievements.includes("Into the Darkness") &&
+          profile.achievements.includes("The Forest Reclaimed"), "milestone achievements awarded");
       });
 
-      test("Repeating Bear four times does not unlock advanced territories", () => {
+      test("Repeating Corrupted Bear only unlocks Corrupted Owl", () => {
         const profile = makeProfile("repeat");
         for (let i = 0; i < 4; i++) assert(win(profile, "corruptedBear", "repeat-" + i), "repeat should record");
-        assert(ADVANCED.every(id => !isTerritoryUnlocked(profile, id)), "advanced must stay locked");
+        assert(isTerritoryUnlocked(profile, "corruptedOwl"), "Owl unlocked");
+        assert(ORDER.slice(2).every(id => !isTerritoryUnlocked(profile, id)), "later territories stay locked");
         assert(profile.progression.territoryCompletions === 4, "each repeat counts as a completion");
-      });
-
-      test("Four distinct starting bosses unlock both advanced territories, not Wolf", () => {
-        const profile = makeProfile("four");
-        STARTING.forEach((id, i) => assert(win(profile, id, "four-" + i), "win " + id));
-        assert(ADVANCED.every(id => isTerritoryUnlocked(profile, id)), "both advanced unlocked");
-        assert(!isTerritoryUnlocked(profile, "corruptedWolf"), "Wolf still locked");
-        assert(profile.achievements.includes("Woodland Protector"), "Woodland Protector awarded");
-        win(profile, "corruptedSpikyBeast", "four-spiky");
-        assert(!isTerritoryUnlocked(profile, "corruptedWolf"), "one advanced boss alone does not unlock Wolf");
-      });
-
-      test("Six distinct bosses unlock Wolf; a single class completes all seven", () => {
-        const profile = makeProfile("six");
-        [...STARTING, ...ADVANCED].forEach((id, i) => assert(win(profile, id, "six-" + i), "win " + id));
-        assert(isTerritoryUnlocked(profile, "corruptedWolf"), "Wolf unlocked");
-        assert(profile.achievements.includes("Into the Darkness"), "Into the Darkness awarded");
-        assert(win(profile, "corruptedWolf", "six-wolf"), "Wolf victory records");
-        assert(profile.progression.storyCompleted, "story completed");
-        assert(profile.achievements.includes("The Forest Reclaimed"), "final achievement awarded");
-        assert(profile.progression.bossVictories.every(v => v.classId === "bear"), "single class did it all");
-        assert(isTerritoryUnlocked(profile, "corruptedBear"), "earlier territories remain replayable");
       });
 
       test("Every boss victory awards its achievement", () => {
@@ -161,14 +151,15 @@
       });
 
       test("Locked territories reject victories and direct selection", () => {
-        const profile = makeProfile("locked");
-        assert(!win(profile, "corruptedOwl", "locked-owl"), "locked starting territory victory rejected");
+        const profile = makeProfile("locked", "owl");
+        assert(!win(profile, "corruptedOwl", "locked-owl"), "locked Owl victory rejected");
         assert(!win(profile, "corruptedWolf", "locked-wolf"), "locked Wolf victory rejected");
         assert(profile.progression.defeatedBosses.length === 0, "nothing recorded");
         profiles = [profile];
         selectedProfile = profile;
         assert(!pathSelectBossRoute("corruptedOwl"), "selection handler rejects locked Owl");
         assert(!pathStartNewRun("bear", "corruptedWolf", makeDeck()), "direct start rejects locked Wolf");
+        assert(getTerritoryPrerequisite(profile, "corruptedOwl").includes("previous territory"), "prerequisite shown");
       });
 
       test("Duplicate run IDs never duplicate a completion", () => {
@@ -183,11 +174,11 @@
         const a = makeProfile("iso-a");
         const b = makeProfile("iso-b", "owl");
         win(a, "corruptedBear", "iso-run");
-        assert(isTerritoryUnlocked(a, "corruptedRabbit"), "A unlocked");
-        assert(!isTerritoryUnlocked(b, "corruptedRabbit"), "B unaffected");
+        assert(isTerritoryUnlocked(a, "corruptedOwl"), "A unlocked");
+        assert(!isTerritoryUnlocked(b, "corruptedOwl"), "B unaffected");
       });
 
-      test("Migration keeps decks and achievements and cannot skip tiers", () => {
+      test("Migration keeps decks and achievements and cannot skip ahead", () => {
         const legacy = {
           id:"legacy", selectedClassId:"bear",
           savedDecks:[makeDeck("bear", "keep-me")],
@@ -197,7 +188,8 @@
         normalizeProfileProgression(legacy);
         assert(legacy.savedDecks[0].id === "keep-me", "deck kept");
         assert(legacy.achievements.includes("Some Earlier Achievement"), "achievement kept");
-        assert(STARTING.every(id => isTerritoryUnlocked(legacy, id)), "starting unlocked from Bear victory");
+        assert(isTerritoryUnlocked(legacy, "corruptedOwl"), "Owl unlocked from Bear victory");
+        assert(!isTerritoryUnlocked(legacy, "corruptedRabbit"), "Rabbit still locked");
         assert(!isTerritoryUnlocked(legacy, "corruptedWolf"), "stale Wolf unlock is not trusted");
       });
 
@@ -491,7 +483,8 @@
         assert(gameState === "pathVictory" && pathRun.status === "completed", "victory screen");
         assert(pathRun.effects.length === 0, "effects cleared");
         assert(selectedProfile.progression.territoryCompletions === 1, "one completion");
-        assert(STARTING.every(id => isTerritoryUnlocked(selectedProfile, id)), "starting territories unlocked");
+        assert(isTerritoryUnlocked(selectedProfile, "corruptedOwl") && !isTerritoryUnlocked(selectedProfile, "corruptedRabbit"), "next territory unlocked");
+        assert(pathNextTerritoryId() === "corruptedOwl", "victory offers the next territory");
         returnFromCombat("won", runId, encounterId, "forest-boss");
         assert(selectedProfile.progression.territoryCompletions === 1, "replay does not duplicate");
       });
@@ -527,6 +520,19 @@
         returnFromCombat("won", pathRun.runId, pathRun.encounterId, "forest-boss");
         assert(gameState === "pathVictory" && pathRun.bossId === "corruptedWolf" && pathRun.status === "completed", "final victory");
         assert(selectedProfile.progression.defeatedBosses.includes("corruptedWolf") && selectedProfile.progression.storyCompleted, "final boss recorded, story complete");
+      });
+
+      test("Next Territory after a boss victory starts the following boss's path", () => {
+        startRun(makeProfile("nextTerritory"));
+        pathRun.currentNodeId = "old-shrine";
+        pathRun.completedNodeIds.push("forest-guard", "old-shrine");
+        pathSelectNode("forest-boss");
+        returnFromCombat("won", pathRun.runId, pathRun.encounterId, "forest-boss");
+        assert(gameState === "pathVictory", "victory screen");
+        const oldRunId = pathRun.runId;
+        assert(pathStartNextTerritory(), "next territory starts");
+        assert(gameState === "pathMap" && pathRun.bossId === "corruptedOwl" &&
+          pathRun.runId !== oldRunId && pathRun.status === "active" && pathRun.effects.length === 0, "fresh Corrupted Owl run");
       });
 
       test("Restart and fresh entry start with no previous effects", () => {
