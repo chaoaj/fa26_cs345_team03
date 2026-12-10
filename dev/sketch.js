@@ -90,6 +90,7 @@ function preload() {
 function setup() {
   // One shared canvas for the entire game.
   createCanvas(1000, 650);
+  SettingsManager.applyBrightness();
 
   // Load saved player profiles.
   loadProfiles();
@@ -104,10 +105,13 @@ function setup() {
   const params = new URLSearchParams(window.location.search);
   const profileId = params.get("profile");
   if (profileId) {
-    const entered = enterProfileMainMenu(profiles.find(p => p && p.id === profileId));
-    // A finished (or fled) adventure battle returns to the path screens,
-    // not the main menu: victory, encounter victory or defeat.
-    if (entered && params.has("pathResult")) {
+    const entered = enterProfileMainMenu(
+      profiles.find(p => p && p.id === profileId)
+    );
+
+    if (entered && params.has("adventureAction")) {
+      pathHandleSettingsReturn();
+    } else if (entered && params.has("pathResult")) {
       pathOpen();
     }
   }
@@ -178,10 +182,14 @@ function draw() {
       gameState = "startup";
       break;
   }
+  pathDrawSettingsButton();
+
   // Draw the confirmation modal ON TOP of the current screen.
   if (adventureConfirmOpen) {
     pathDrawAdventureConfirmation();
   }
+
+  SettingsScreen.draw();
 }
 
 // =====================================================
@@ -189,7 +197,15 @@ function draw() {
 // =====================================================
 
 function keyPressed() {
-  // The adventure confirmation modal blocks other input; Escape cancels it.
+  // Settings takes priority over underlying game input.
+  if (SettingsScreen.isOpen()) {
+    if (keyCode === ESCAPE) {
+      SettingsScreen.escape();
+    }
+    return false;
+  }
+
+  // Adventure confirmation blocks other input.
   if (adventureConfirmOpen) {
     if (keyCode === ESCAPE) cancelAdventureConfirmation();
     return false;
@@ -292,6 +308,11 @@ function keyPressed() {
 // =====================================================
 
 function mousePressed() {
+  if (SettingsScreen.isOpen()) {
+    SettingsScreen.mousePressed();
+    return false;
+  }
+
   switch (gameState) {
     case "startup":
       if (isMouseOverPlay()) {
@@ -331,6 +352,8 @@ function mousePressed() {
 // =====================================================
 
 function mouseWheel(event) {
+  if (SettingsScreen.isOpen()) return false;
+
   if (gameState === "deckBuilder") {
     // Never scroll the deck builder behind a modal.
     if (dbNamingModalOpen || dbRenameModalOpen || dbDeleteModalOpen || dbExitModalOpen) {
@@ -348,6 +371,8 @@ function mouseWheel(event) {
 // =====================================================
 
 function keyTyped() {
+  if (SettingsScreen.isOpen()) return false;
+
   // Profile naming still uses keyTyped().
   if (
     gameState === "profileSelection" &&
@@ -378,19 +403,24 @@ function keyTyped() {
 }
 
 function playCardFlipSound() {
-  if (cardFlipSound && cardFlipSound.isLoaded()) {
-    cardFlipSound.play();
-  }
+  SoundManager.play(cardFlipSound);
 }
 
 function playButtonSound() {
-  if (buttonClickSound && buttonClickSound.isLoaded()) {
-    buttonClickSound.play();
-  }
+  SoundManager.play(buttonClickSound);
 }
 
 function playDamageSound() {
-  if (damageSound && damageSound.isLoaded()) {
-    damageSound.play();
+  SoundManager.play(damageSound);
+}
+
+function mouseDragged() {
+  if (SettingsScreen.isOpen()) {
+    SettingsScreen.mouseDragged();
+    return false;
   }
+}
+
+function mouseReleased() {
+  SettingsScreen.mouseReleased();
 }

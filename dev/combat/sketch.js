@@ -163,6 +163,7 @@ function setup() {
   }
 
   createCanvas(CANVAS_W, CANVAS_H);
+  SettingsManager.applyBrightness();
   noCursor();
   textFont("Georgia"); // storybook-style font
   makeBackground();    // draw the forest scene once
@@ -550,6 +551,7 @@ function takeTopCard() {
   if (deck.length === 0) return; // nothing left (another draw got there first)
 
   const card = deck.pop();
+  SoundEffects.card();
   card.x = deckPile.x;
   card.y = deckPile.y;
   hand.push(card);
@@ -590,6 +592,9 @@ function draw() {
       : null;
 
   MusicManager.update("combat", musicBossId);
+
+  // Do not advance combat while Settings is open.
+  if (CombatSettings.drawPaused()) return;
 
   push(); // everything until the matching pop() can shake
   if (shakeAmount > 0.5) {
@@ -718,8 +723,17 @@ function draw() {
   drawTutorial();
   drawBossIntro();
 
+  CombatSettings.drawButton();
+  CombatSettings.update();
+
+  if (CombatSettings.drawPaused()) return;
+
   if (!aimingCard) {
-    drawGameCursor(getCursorMode());
+    drawGameCursor(
+      CombatSettings.isHovered()
+        ? "hover"
+        : getCursorMode()
+    );
   }
 }
 
@@ -770,7 +784,14 @@ function hitPlayer(amount) {
   enemy.nextAttackMultiplier = 1;
   enemy.nextAttackReduction = 0;
 
+  const sanityBefore = player.sanity;
+
   dealBearDamage(player, Math.max(0, amount));
+
+  if (player.sanity < sanityBefore) {
+    SoundEffects.damage();
+  }
+
   playerSanity.hitTimer = FLASH_FRAMES;
   syncPlayerBar();
 }
@@ -811,7 +832,13 @@ function useCardAbility(card) {
 
   if (!ability) {
     console.warn("No ability found for card:", card.data.id);
+    const sanityBefore = enemy.sanity;
     enemy.takeDamage(ATTACK_DAMAGE);
+
+    if (enemy.sanity < sanityBefore) {
+      SoundEffects.damage();
+    }
+
     return;
   }
 
@@ -832,6 +859,13 @@ function useCardAbility(card) {
     const remainingDamage = resolveBossIncomingAttack(incomingDamage);
     enemy.takeDamage(remainingDamage);
     syncPlayerBar();
+  }
+
+  if (
+    enemy.sanity < sanityBefore ||
+    player.sanity < playerSanityBefore
+  ) {
+    SoundEffects.damage();
   }
 
   if (enemy.sanity < sanityBefore) {
@@ -963,7 +997,17 @@ function performBossTurn() {
     enemy.energy = 0;
   }
   if (activeBoss.beginTurn) {
+    const playerBefore = player.sanity;
+    const enemyBefore = enemy.sanity;
+
     activeBoss.beginTurn(enemy, player);
+
+    if (
+      player.sanity < playerBefore ||
+      enemy.sanity < enemyBefore
+    ) {
+      SoundEffects.damage();
+    }
   }
   if (gameOverMessage) return;
 
@@ -998,7 +1042,18 @@ function performBossTurn() {
     if (typeof energyAbility !== "function") {
       console.error("Missing boss energy ability:", activeBoss.id, energyCard.id);
     } else {
+      const playerBefore = player.sanity;
+      const enemyBefore = enemy.sanity;
+
       energyAbility(enemy, player);
+
+      if (
+        player.sanity < playerBefore ||
+        enemy.sanity < enemyBefore
+      ) {
+        SoundEffects.damage();
+      }
+
       logEvent(enemy.name + " used " + energyCard.name, ENEMY_LOG_COLOR);
     }
 
@@ -1041,6 +1096,13 @@ function performBossTurn() {
           damage = minionDamage;
           syncPlayerBar();
         }
+        if (
+          player.sanity < sanityBefore ||
+          enemy.sanity < bossSanityBefore
+        ) {
+          SoundEffects.damage();
+        }
+
         if (damage > 0) {
           playerSanity.hitTimer = FLASH_FRAMES;
           effects.push(new FloatingText("-" + damage, playerSanity.x, playerSanity.y, [255, 70, 70], 30));
@@ -1205,6 +1267,8 @@ function statusSource(target) {
 // Green damage number + flash for damage from status effects
 function showStatusDamage(target, amount) {
   if (amount <= 0) return;
+
+  SoundEffects.damage();
 
   effects.push(new FloatingText("-" + amount, target.x + 60, target.y, [150, 230, 90], 26));
   target.hitTimer = FLASH_FRAMES;
@@ -1447,6 +1511,7 @@ function drawTurnText() {
 // ---------- Mouse ----------
 
 function mousePressed() {
+  if (CombatSettings.mousePressed()) return false;
   const pathCombatResult = enemy && player && (
     enemy.sanity <= 0 ? "won" : player.sanity <= 0 ? "lost" : null
   );
@@ -1513,6 +1578,10 @@ function movedEnough() {
 }
 
 function mouseDragged() {
+  if (SettingsScreen.isOpen()) {
+    SettingsScreen.mouseDragged();
+    return false;
+  }
   if (draggedCard) {
     draggedCard.targetX = mouseX - dragOffsetX;
     draggedCard.targetY = mouseY - dragOffsetY;
@@ -1520,6 +1589,10 @@ function mouseDragged() {
 }
 
 function mouseReleased() {
+  if (SettingsScreen.isOpen()) {
+    SettingsScreen.mouseReleased();
+    return false;
+  }
   // Releasing on the enemy attacks them, releasing anywhere else cancels the arrow
   if (aimingCard) {
     if (enemy.contains(mouseX, mouseY) && canAim(aimingCard)) {
@@ -1593,6 +1666,7 @@ function playCard(card) {
   // Only play a card that is in your hand and allowed.
   if (handIndex === -1 || !canPlayCard(card)) return;
 
+  SoundEffects.card();
   hand.splice(handIndex, 1);
 
   if (selectedCard === card) {
@@ -1982,7 +2056,17 @@ function playEnergyCard(card) {
       bunnyRecordEnergyCard(player);
     }
 
+    const playerBefore = player.sanity;
+    const enemyBefore = enemy.sanity;
+
     applyEnergyEffect(card.data.effect);
+
+    if (
+      player.sanity < playerBefore ||
+      enemy.sanity < enemyBefore
+    ) {
+      SoundEffects.damage();
+    }
     logEvent(card.name + ": " + describeResult(before), ENERGY_LOG_COLOR);
 
     tutorialEvent("playEnergy");
@@ -2236,4 +2320,9 @@ function drawBattleLog(x, y) {
     text(e.text, x + 10, y + 23 + i * lineH);
   }
   pop();
+}
+
+// Escape opens or closes combat settings.
+function keyPressed() {
+  if (CombatSettings.keyPressed()) return false;
 }

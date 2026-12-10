@@ -54,6 +54,7 @@ const MusicManager = (() => {
   let requestedTrack = null;
   let transitioning = false;
   let fadeTimer = null;
+  let fadeLevel = 0;
 
   // Restore saved preferences.
   try {
@@ -62,7 +63,7 @@ const MusicManager = (() => {
     );
 
     if (saved) {
-      if (typeof saved.volume === "number") {
+      if (Number.isFinite(saved.volume)) {
         volume = Math.max(
           0, Math.min(1, saved.volume)
         );
@@ -89,10 +90,14 @@ const MusicManager = (() => {
     return muted ? 0 : volume;
   }
 
+  function applyVolume() {
+    audio.volume = targetVolume() * fadeLevel;
+  }
+
   function fadeTo(target, duration, callback) {
     clearInterval(fadeTimer);
 
-    const initial = audio.volume;
+    const initial = fadeLevel;
     const started = performance.now();
 
     fadeTimer = setInterval(() => {
@@ -101,10 +106,12 @@ const MusicManager = (() => {
         1
       );
 
-      audio.volume = Math.max(0, Math.min(
+      fadeLevel = Math.max(0, Math.min(
         1,
         initial + (target - initial) * progress
       ));
+
+      applyVolume();
 
       if (progress >= 1) {
         clearInterval(fadeTimer);
@@ -132,12 +139,13 @@ const MusicManager = (() => {
         baseURL
       ).href;
 
-      audio.volume = 0;
+      fadeLevel = 0;
+      applyVolume();
 
       audio.play().then(() => {
-        fadeTo(targetVolume(), 700, () => {
+        fadeTo(1, 700, () => {
           transitioning = false;
-          audio.volume = targetVolume();
+          applyVolume();
           updateTrack();
         });
       }).catch(error => {
@@ -198,9 +206,7 @@ const MusicManager = (() => {
 
     volume = Math.max(0, Math.min(1, number));
 
-    if (!transitioning) {
-      audio.volume = targetVolume();
-    }
+    applyVolume();
 
     saveSettings();
   }
@@ -208,9 +214,7 @@ const MusicManager = (() => {
   function setMuted(value) {
     muted = Boolean(value);
 
-    if (!transitioning) {
-      audio.volume = targetVolume();
-    }
+    applyVolume();
 
     saveSettings();
   }

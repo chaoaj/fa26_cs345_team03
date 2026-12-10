@@ -39,7 +39,7 @@ const MM_BUTTONS = [
   },
   {
     label: "Settings",
-    state: null
+    state: "settings"
   }
 ];
 
@@ -301,9 +301,11 @@ function mmDraw() {
 
   pop();
 
-  // Class-specific magical butterfly cursor.
-  drawCursorParticles();
-  drawMagicCursor();
+  // Settings draws the cursor above its own overlay.
+  if (!SettingsScreen.isOpen()) {
+    drawCursorParticles();
+    drawMagicCursor();
+  }
 }
 
 // =====================================================
@@ -333,6 +335,11 @@ function mmMousePressed() {
     if (item.link) {
       const profile = selectedProfile ? "&profile=" + selectedProfile.id : "";
       window.location.href = item.link + profile;
+      return false;
+    }
+
+    if (item.state === "settings") {
+      SettingsScreen.open();
       return false;
     }
 

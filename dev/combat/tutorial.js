@@ -147,13 +147,13 @@ function tutorialMousePressed() {
 
   if (step.waitFor === "next" && tutNextButton.contains(mouseX, mouseY)) {
     advanceTutorial();
-    playButtonSound();
+    SoundEffects.button();
     return true;
   }
 
   if (tutSkipButton.contains(mouseX, mouseY)) {
     finishTutorial();
-    playButtonSound();
+    SoundEffects.button();
     return true;
   }
 

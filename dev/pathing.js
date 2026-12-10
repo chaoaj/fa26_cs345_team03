@@ -1218,6 +1218,101 @@ function pathKeyEscape() {
   return false;
 }
 
+// ===== Adventure Settings (Issue #45) =====
+
+const PATH_SETTINGS_BUTTON = Object.freeze({
+  x:858, y:22, w:118, h:38
+});
+
+function pathSettingsAvailable() {
+  return Boolean(
+    pathRun &&
+    pathRun.status === "active" &&
+    !adventureConfirmOpen &&
+    ["pathMap", "pathEncounter", "pathEventResult",
+     "pathEncounterVictory"].includes(gameState)
+  );
+}
+
+function pathDrawSettingsButton() {
+  if (!pathSettingsAvailable()) return;
+
+  pathDrawBoxButton(PATH_SETTINGS_BUTTON, "SETTINGS");
+}
+
+function pathHandleSettingsReturn() {
+  const params = new URLSearchParams(window.location.search);
+  const action = params.get("adventureAction");
+
+  if (!action) return false;
+
+  try {
+    const pending = selectedProfile?.paths?.pendingAdventure;
+
+    if (
+      !pending ||
+      !["restart", "end"].includes(action) ||
+      pending.profileId !== selectedProfile.id ||
+      pending.runId !== params.get("runId") ||
+      pending.encounterId !== params.get("encounterId") ||
+      pending.pendingNodeId !== params.get("pathNode")
+    ) {
+      throw new Error("Invalid adventure return data.");
+    }
+
+    const restoredRun = pathNormalizeRun(pending);
+
+    if (!restoredRun) {
+      throw new Error("Invalid adventure state.");
+    }
+
+    pathRun = restoredRun;
+
+    const success = action === "restart"
+      ? pathRestartRun()
+      : pathEndAdventure();
+
+    if (!success) {
+      pathEndAdventure();
+      throw new Error("Adventure action failed.");
+    }
+
+    return true;
+
+  } catch (error) {
+    console.error("Adventure Settings:", error);
+    alert("Unable to complete the adventure action.");
+    gameState = "mainMenu";
+    return false;
+
+  } finally {
+    const url = new URL(window.location.href);
+
+    ["adventureAction", "runId", "encounterId", "pathNode"]
+      .forEach(key => url.searchParams.delete(key));
+
+    window.history.replaceState(null, "", url);
+  }
+}
+
+function pathOpenSettings() {
+  if (!pathSettingsAvailable()) return false;
+
+  SoundEffects.button();
+
+  SettingsScreen.open({
+    restart: () => {
+      if (!pathRestartRun()) {
+        pathEndAdventure();
+        alert("Unable to restart the adventure.");
+      }
+    },
+    end: () => pathEndAdventure()
+  });
+
+  return true;
+}
+
 function pathMousePressed() {
   // The confirmation modal takes priority over every other screen action.
   if (adventureConfirmOpen) {
@@ -1226,6 +1321,14 @@ function pathMousePressed() {
     } else if (pathPointInside(mouseX,mouseY,PATH_CONFIRM_BUTTONS.confirm)) {
       confirmAdventureAction();
     }
+    return false;
+  }
+
+  if (
+    pathSettingsAvailable() &&
+    pathPointInside(mouseX, mouseY, PATH_SETTINGS_BUTTON)
+  ) {
+    pathOpenSettings();
     return false;
   }
 
