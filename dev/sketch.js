@@ -155,14 +155,26 @@ function draw() {
       pathDrawEventResult();
       break;
 
+    case "pathEncounterVictory":
+      pathDrawEncounterVictory();
+      break;
+
     case "pathVictory":
       pathDrawVictory();
+      break;
+
+    case "pathDefeat":
+      pathDrawDefeat();
       break;
 
     default:
       console.warn("Unknown game state:", gameState);
       gameState = "startup";
       break;
+  }
+  // Draw the confirmation modal ON TOP of the current screen.
+  if (adventureConfirmOpen) {
+    pathDrawAdventureConfirmation();
   }
 }
 
@@ -171,7 +183,14 @@ function draw() {
 // =====================================================
 
 function keyPressed() {
+  // The adventure confirmation modal blocks other input; Escape cancels it.
+  if (adventureConfirmOpen) {
+    if (keyCode === ESCAPE) cancelAdventureConfirmation();
+    return false;
+  }
+
   // Profile creation input takes priority.
+
   if (
     gameState === "profileSelection" &&
     creatingProfile
@@ -242,14 +261,19 @@ function keyPressed() {
     return false;
   }
 
+  // Adventure screens: Escape backs out. Event previews and results never
+  // end the run; leaving the map asks for confirmation first.
   if (
-    gameState === "pathMap" ||
-    gameState === "pathSelection" ||
-    gameState === "pathEncounter" ||
-    gameState === "pathEventResult" ||
-    gameState === "pathVictory"
+    keyCode === ESCAPE && (
+      gameState === "pathMap" ||
+      gameState === "pathSelection" ||
+      gameState === "pathEncounter" ||
+      gameState === "pathEventResult" ||
+      gameState === "pathEncounterVictory" ||
+      gameState === "pathVictory" ||
+      gameState === "pathDefeat"
+    )
   ) {
-    // Leaving an event preview or result never ends the run.
     pathKeyEscape();
     return false;
   }
@@ -286,7 +310,9 @@ function mousePressed() {
     case "pathSelection":
     case "pathEncounter":
     case "pathEventResult":
+    case "pathEncounterVictory":
     case "pathVictory":
+    case "pathDefeat":
       return pathMousePressed();
 
     default:

@@ -17,9 +17,14 @@ const MusicManager = (() => {
   const tracks = {
     mainMenu: "main-menu.mp3",
     deckBuilder: "deck-builder.mp3",
-    adventure: "adventure.mp3"
-
-    // Sprint 5: Add regional boss tracks here.
+    adventure: "adventure.mp3",
+    corruptedOwl: "boss-owl.mp3",
+    corruptedSpikyBeast: "boss-spiky-beast.mp3",
+    corruptedDeer: "boss-deer.mp3",
+    corruptedBird: "boss-bird.mp3",
+    corruptedRabbit: "boss-rabbit.mp3",
+    corruptedBear: "boss-bear.mp3",
+    corruptedWolf: "boss-wolf.mp3"
   };
 
   const screenTracks = {
@@ -157,8 +162,13 @@ const MusicManager = (() => {
     updateTrack();
   }
 
-  function update(screen) {
-    const track = screenTracks[screen];
+  function update(screen, bossId = null) {
+    const track =
+      screen === "combat" &&
+      bossId &&
+      Object.prototype.hasOwnProperty.call(tracks, bossId)
+        ? bossId
+        : screenTracks[screen];
 
     if (track && track !== requestedTrack) {
       play(track);

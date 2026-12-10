@@ -88,12 +88,14 @@ let pathDeckSnapshot = null;
 let pathCombatResultSubmitted = false;
 let pathHandoffRejected = false;
 
+let combatActionToken = 0;
+let combatOutcome = null; // "won" or "lost", set once by finishCombat()
+
 function preload() {
   preloadBossBackgrounds();
 }
 
 function setup() {
-  MusicManager.update("combat");
 
   const params = new URLSearchParams(window.location.search);
   pathRunId = params.get("runId");
@@ -305,6 +307,8 @@ function getPathAdventureMultiplier(attribute, effects = pathAdventureEffects) {
 // Set everything up for a fresh battle (also used by Restart Battle)
 function startBattle() {
   pathCombatEnemyIndex = 0;
+  combatActionToken++;
+  combatOutcome = null;
   if (pathCombatNodeId) {
     enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
   } else if (activeBoss) {
@@ -575,6 +579,15 @@ function shakeScreen(amount) {
 
 function draw() {
   if (pathHandoffRejected) return; // redirecting away from a stale encounter
+  // Boss music is reserved for actual boss encounters.
+  // Minions and regular encounters use adventure music.
+  const musicBossId =
+    activeBoss && enemy && !enemy.isPathMinion
+      ? activeBoss.id
+      : null;
+
+  MusicManager.update("combat", musicBossId);
+
   push(); // everything until the matching pop() can shake
   if (shakeAmount > 0.5) {
     translate(random(-shakeAmount, shakeAmount), random(-shakeAmount, shakeAmount));
@@ -847,6 +860,12 @@ function performAttack(actor) {
 
     if (actor.side === "player") {
       useCardAbility(actor);
+      if (gameOverMessage) return;
+
+      if (player.sanity <= 0) {
+        finishCombat("lost");
+        return;
+      }
     } else {
       hitPlayer(activeMinion ? activeMinion.damage : ATTACK_DAMAGE);
     }
@@ -897,7 +916,14 @@ function performAttack(actor) {
 // Enemy turn: a short pause, then it attacks player's sanity bar
 function startEnemyTurn() {
   busy = true;
+  const actionToken = combatActionToken;
   setTimeout(() => { // pause so the enemy's hit does not land on top of player's
+    if (actionToken !== combatActionToken || gameOverMessage) {
+      return;
+    } 
+    if (player.sanity <= 0 || enemy.sanity <= 0) {
+      return;
+    }
     if (gameOverMessage) {
       busy = false;
       return;
@@ -934,6 +960,12 @@ function performBossTurn() {
   }
   if (activeBoss.beginTurn) {
     activeBoss.beginTurn(enemy, player);
+  }
+  if (gameOverMessage) return;
+
+  if (player.sanity <= 0) {
+    finishCombat("lost");
+    return;
   }
 
   const combatCardId = drawBossCard(bossCombatDeck, bossCombatDiscard);
@@ -1047,6 +1079,12 @@ function tickBleed(target) {
 
 // End of a round (after the enemy acts): status effects deal damage,
 // then round-based class effects reset
+// Path minions' periodic damage is rescaled by their corruption in endTurn(),
+// so raw end-of-round damage alone must not end a minion battle here.
+function playerDefeatedThisRound() {
+  return Boolean(gameOverMessage) || (player.sanity <= 0 && !enemy.isPathMinion);
+}
+
 function endRound() {
   const enemyBefore = enemy.sanity;
   const playerBefore = player.sanity;
@@ -1054,23 +1092,93 @@ function endRound() {
   const playerSource = statusSource(player);
 
   // The enemy takes its status damage first, then the player
+  // tickBleed(enemy);
+  // tickBleed(player);
+
+  // if (activeClassId === "bunny") {
+  //   bunnyEndRound(player, enemy); // poison damage (or removal), combo resets
+  // }
+  // if (activeClassId === "wolf") {
+  //   wolfEndRound(player); // packmate chance resets
+  // }
+  // if (activeBoss && activeBoss.endPlayerTurn) {
+  //   activeBoss.endPlayerTurn(enemy, player);
+  // }
+  // if (activeBoss && activeBoss.endTurn) {
+  //   activeBoss.endTurn(enemy, player);
+  // }
+  // if (activeBoss && activeBoss.beginPlayerTurn) {
+  //   activeBoss.beginPlayerTurn(enemy, player);
+  // }
+  // Enemy periodic effects happen first.
   tickBleed(enemy);
+
+  // Stop if the enemy died from its own status effects.
+  // endTurn() will handle the enemy defeat.
+  if (gameOverMessage || enemy.sanity <= 0) return;
+
+  // Player periodic effects happen second.
   tickBleed(player);
 
+  // Stop immediately if the player died.
+  if (playerDefeatedThisRound()) {
+    finishCombat("lost");
+    return;
+  }
+
+  // Class-specific end-round effects.
   if (activeClassId === "bunny") {
-    bunnyEndRound(player, enemy); // poison damage (or removal), combo resets
+    bunnyEndRound(player, enemy);
+
+    if (playerDefeatedThisRound()) {
+      finishCombat("lost");
+      return;
+    }
+
+    if (enemy.sanity <= 0) return;
   }
+
   if (activeClassId === "wolf") {
-    wolfEndRound(player); // packmate chance resets
+    wolfEndRound(player);
+
+    if (playerDefeatedThisRound()) {
+      finishCombat("lost");
+      return;
+    }
   }
+
+  // Boss end-round effects.
   if (activeBoss && activeBoss.endPlayerTurn) {
     activeBoss.endPlayerTurn(enemy, player);
+
+    if (playerDefeatedThisRound()) {
+      finishCombat("lost");
+      return;
+    }
+
+    if (enemy.sanity <= 0) return;
   }
+
   if (activeBoss && activeBoss.endTurn) {
     activeBoss.endTurn(enemy, player);
+
+    if (playerDefeatedThisRound()) {
+      finishCombat("lost");
+      return;
+    }
+
+    if (enemy.sanity <= 0) return;
   }
+
   if (activeBoss && activeBoss.beginPlayerTurn) {
     activeBoss.beginPlayerTurn(enemy, player);
+
+    if (playerDefeatedThisRound()) {
+      finishCombat("lost");
+      return;
+    }
+
+    if (enemy.sanity <= 0) return;
   }
 
   showStatusDamage(enemy, enemyBefore - enemy.sanity);
@@ -1099,7 +1207,51 @@ function showStatusDamage(target, amount) {
 }
 
 // Checks for a winner, then passes the turn to the other side
+// function endTurn() {
+//   const enemyJustActed = currentTurn === "enemy";
+
+//   if (enemyJustActed) {
+//     endRound();
+//   }
+
+//   if (enemy.sanity <= 0) {
+//     if (pathCombatNodeId && pathCombatEnemyIndex + 1 < pathCombatEnemies.length) {
+//       pathCombatEnemyIndex++;
+//       enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
+//     } else {
+//       gameOverMessage = pathBossNodeId
+//         ? "Boss defeated! You win."
+//         : pathCombatNodeId
+//           ? "The encounter is defeated! You win."
+//           : activeBoss
+//             ? activeBoss.definition.name + " was defeated! You win."
+//             : "Enemy went insane! You win.";
+//       tutorialEvent("win");
+//     }
+//   } else if (player.sanity <= 0) {
+//     gameOverMessage = "You lost your mind... Returning to checkpoint.";
+//   }
+
+//   if (currentTurn === "player") {
+//     currentTurn = "enemy";
+//   } else {
+//     currentTurn = "player";
+//   }
+//   busy = false;
+
+//   if (enemyJustActed) {
+//     tutorialEvent("enemyTurnDone");
+//   }
+
+//   // The enemy acts on its own...
+//   if (currentTurn === "enemy" && !gameOverMessage && enemy.sanity > 0) {
+//     startEnemyTurn();
+//   }
+// }
+
 function endTurn() {
+  if (gameOverMessage) return;
+
   const enemyJustActed = currentTurn === "enemy";
 
   if (enemyJustActed) {
@@ -1126,41 +1278,88 @@ function endTurn() {
       }
       syncPlayerBar();
     }
-  }
 
-  if (enemy.sanity <= 0) {
-    if (pathCombatNodeId && pathCombatEnemyIndex + 1 < pathCombatEnemies.length) {
-      pathCombatEnemyIndex++;
-      enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
-    } else {
-      gameOverMessage = pathBossNodeId
-        ? "Boss defeated! You win."
-        : pathCombatNodeId
-          ? "The encounter is defeated! You win."
-          : activeBoss
-            ? activeBoss.definition.name + " was defeated! You win."
-            : "Enemy went insane! You win.";
-      tutorialEvent("win");
+    // The player has lost the entire adventure.
+    if (player.sanity <= 0) {
+      finishCombat("lost");
+      return;
     }
-  } else if (player.sanity <= 0) {
-    gameOverMessage = "You lost your mind... The adventure has ended.";
   }
 
+  // The current enemy has been defeated.
+  if (enemy.sanity <= 0) {
+
+    // Preserve the existing sequence of path enemies.
+    if (
+      pathCombatNodeId &&
+      pathCombatEnemyIndex + 1 < pathCombatEnemies.length
+    ) {
+      pathCombatEnemyIndex++;
+
+      enemy = createPathCombatEnemy(
+        pathCombatEnemies[pathCombatEnemyIndex]
+      );
+
+    } else {
+      // The final enemy has been defeated.
+      finishCombat("won");
+      return;
+    }
+  }
+
+  // Reaching zero Sanity means the entire run is lost.
+  if (player.sanity <= 0) {
+    finishCombat("lost");
+    return;
+  }
+
+  // Only continue if the battle is still active.
   if (currentTurn === "player") {
     currentTurn = "enemy";
   } else {
     currentTurn = "player";
   }
+
   busy = false;
 
   if (enemyJustActed) {
     tutorialEvent("enemyTurnDone");
   }
 
-  // The enemy acts on its own...
-  if (currentTurn === "enemy" && !gameOverMessage && enemy.sanity > 0) {
+  if (
+    currentTurn === "enemy" &&
+    !gameOverMessage &&
+    enemy.sanity > 0 &&
+    player.sanity > 0
+  ) {
     startEnemyTurn();
   }
+}
+
+function finishCombat(outcome) {
+  // Do not finish the same battle more than once.
+  if (gameOverMessage) return;
+
+  // Invalidate delayed actions.
+  combatActionToken++;
+
+  if (outcome === "won") {
+    combatOutcome = "won";
+    gameOverMessage = pathBossNodeId
+      ? "Boss defeated! You win."
+      : pathCombatNodeId
+        ? "The encounter is defeated! You win."
+        : activeBoss
+          ? activeBoss.definition.name + " was defeated! You win."
+          : "Enemy went insane! You win.";
+    tutorialEvent("win");
+  } else {
+    combatOutcome = "lost";
+    gameOverMessage = "You lost your mind... The adventure has ended.";
+  }
+
+  // Stop ongoing combat actions.
+  busy = false;
 }
 
 function drawPathReturnButton() {
@@ -1183,16 +1382,17 @@ function drawPathReturnButton() {
 function returnToPathAfterCombat() {
   if (pathCombatResultSubmitted) return;
   pathCombatResultSubmitted = true;
-  const result = enemy.sanity <= 0 ? "won" : "lost";
+  const result = combatOutcome === "won" ? "won" : "lost";
   const params = new URLSearchParams();
   params.set("pathResult", result);
   params.set("pathNode", pathBossNodeId || pathCombatNodeId);
   if (pathRunId) params.set("runId", pathRunId);
   if (pathEncounterId) params.set("encounterId", pathEncounterId);
-  if (selectedProfile) {
+  if (selectedProfile && selectedProfile.id) {
     params.set("profile", selectedProfile.id);
   }
-  window.location.href = "../index.html?" + params;
+
+  window.location.href = "../index.html?" + params.toString();
 }
 
 function drawTurnText() {

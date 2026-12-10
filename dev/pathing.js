@@ -61,6 +61,18 @@ let pathEventResult = null;
 let pathRunNotice = null;         // shown on territory selection after a run ends
 let pathLastRunConfig = null;     // class, territory and deck snapshot for restart
 const pathBackgroundImages = {};
+let adventureResult = null;       // {type, enemyName, territoryName, bossId, reason} for result screens
+let adventureConfirmOpen = false; // "End Adventure?" / "Restart?" confirmation modal
+let adventureConfirmAction = null;
+const PATH_CONFIRM_BUTTONS = Object.freeze({
+  cancel:{x:320,y:395,w:155,h:45},
+  confirm:{x:525,y:395,w:155,h:45}
+});
+const PATH_RESULT_BUTTONS = Object.freeze({
+  primary:{x:300,y:420,w:180,h:54},
+  secondary:{x:520,y:420,w:180,h:54},
+  single:{x:400,y:420,w:200,h:55}
+});
 
 // Navigation is a variable so automated tests can intercept page changes.
 let pathNavigate = url => { window.location.href = url; };
@@ -189,6 +201,9 @@ function pathOpen() {
   // A fresh application session or main-menu visit never resumes a run.
   pathRun = null;
   pathResetTransientState();
+  pathCloseConfirmation();
+  adventureResult = null;
+  let encounterVictory = false;
   if (!selectedProfile.paths || typeof selectedProfile.paths !== "object") selectedProfile.paths = {};
   const pending = selectedProfile.paths.pendingAdventure;
   delete selectedProfile.paths.activeAdventure;
@@ -204,12 +219,19 @@ function pathOpen() {
       pending.pendingNodeId === resultNodeId;
     pathRun = matches ? pathNormalizeRun(pending) : null;
     if (pathRun) {
+      const resultNode = pathGetNode(resultNodeId);
+      const route = pathGetBossRoute(pathRun.bossId);
       if (result === "won") {
-        pathResolveCurrentEncounter();
+        if (pathResolveCurrentEncounter() && resultNode && resultNode.kind !== "Boss") {
+          adventureResult = { type:"encounterVictory", enemyName:route.minion,
+            territoryName:route.name, bossId:route.id };
+          encounterVictory = true;
+        }
       } else {
         pathTerminateRun(result === "lost"
           ? "You were defeated. The run has ended."
-          : "You fled the battle. The run has ended.");
+          : "You fled the battle. The run has ended.",
+          true, pathEncounterEnemyName(resultNode, route));
       }
     } else {
       pathRunNotice = "That encounter result was already processed or is no longer valid.";
@@ -222,7 +244,10 @@ function pathOpen() {
   if (pathRun && pathRun.status === "completed") {
     gameState = "pathVictory";
   } else if (pathRun && pathRun.status === "active") {
-    gameState = "pathMap";
+    gameState = encounterVictory ? "pathEncounterVictory" : "pathMap";
+  } else if (adventureResult && adventureResult.type === "defeat") {
+    pathRun = null;
+    gameState = "pathDefeat";
   } else {
     pathRun = null;
     gameState = "pathSelection";
@@ -263,6 +288,8 @@ function pathStartNewRun(classId = getSelectedClassId(), territoryId = null, dec
     deckSnapshot:JSON.parse(JSON.stringify(pathRun.deckSnapshot))
   };
   pathRunNotice = null;
+  adventureResult = null;
+  pathCloseConfirmation();
   pathPersistRun();
   gameState = "pathMap";
   return true;
@@ -292,8 +319,52 @@ function pathRestartRun() {
 // Shared lifecycle: "End Adventure" abandons the run and returns to the menu.
 function pathEndAdventure() {
   pathClearTemporaryRun();
+  pathCloseConfirmation();
+  adventureResult = null;
   gameState = "mainMenu";
   return true;
+}
+
+// Abandoning or restarting an active run asks for confirmation first.
+function requestAbandon() {
+  if (!pathRun || pathRun.status !== "active") return false;
+  adventureConfirmAction = "abandon";
+  adventureConfirmOpen = true;
+  return true;
+}
+
+function requestRestartAdventure() {
+  if (!pathRun || pathRun.status !== "active") return false;
+  adventureConfirmAction = "restart";
+  adventureConfirmOpen = true;
+  return true;
+}
+
+// Cancelling leaves the run, its node, effects and offers untouched.
+function pathCloseConfirmation() {
+  adventureConfirmOpen = false;
+  adventureConfirmAction = null;
+  return true;
+}
+
+function cancelAdventureConfirmation() {
+  return pathCloseConfirmation();
+}
+
+function confirmAdventureAction() {
+  if (!adventureConfirmOpen || !adventureConfirmAction) return false;
+  const action = adventureConfirmAction;
+  pathCloseConfirmation();
+  if (action === "abandon") return pathEndAdventure();
+  if (action === "restart") return pathRestartRun();
+  return false;
+}
+
+// Name of whatever ended the run, for the defeat screen.
+function pathEncounterEnemyName(node, route) {
+  if (!node || !route) return "the dangers of the forest";
+  if (node.kind === "Boss") return pathIsBossRevealed(route.id) ? route.boss : "the territory's boss";
+  return route.minion;
 }
 
 function pathCurrentNode() {
@@ -478,7 +549,8 @@ function pathAcceptEventOffer(outcomeRandom) {
       attributeLabel:offer.attributeLabel,
       percentage:0
     };
-    pathTerminateRun("A dangerous deal consumed you. The run has ended.");
+    pathTerminateRun("A dangerous deal consumed you. The run has ended.", true,
+      "a dangerous deal");
     pathEventResult = result;
     gameState = "pathEventResult";
     return { outcome, offer };
@@ -512,7 +584,7 @@ function pathContinueEventResult() {
   const result = pathEventResult;
   pathEventResult = null;
   if (result.outcome === "defeat") {
-    gameState = "pathSelection";
+    gameState = "pathDefeat";
     return true;
   }
   return pathResolveCurrentEncounter();
@@ -564,11 +636,20 @@ function pathResolveCurrentEncounter() {
 
 // Ends the entire run (combat loss, abandonment or fatal event). Temporary
 // effects are discarded; permanent progression already earned is kept.
-function pathTerminateRun(reason = "The adventure has ended.") {
+// With showDefeat, the defeat screen is shown instead of territory selection.
+function pathTerminateRun(reason = "The adventure has ended.", showDefeat = false, enemyName = null) {
   if (!pathRun) return false;
+  const route = PATH_BOSS_ROUTES.find(candidate => candidate.id === pathRun.bossId);
+  adventureResult = showDefeat ? {
+    type:"defeat",
+    bossId:pathRun.bossId,
+    territoryName:route ? route.name : "the territory",
+    enemyName:enemyName || "the dangers of the forest",
+    reason
+  } : null;
   pathRun.status = "ended";
   pathRun.effects = [];
-  pathRunNotice = reason;
+  pathRunNotice = showDefeat ? null : reason;
   if (selectedProfile && selectedProfile.paths) {
     delete selectedProfile.paths.pendingAdventure;
     delete selectedProfile.paths.activeAdventure;
@@ -576,7 +657,8 @@ function pathTerminateRun(reason = "The adventure has ended.") {
   }
   pathRun = null;
   pathResetTransientState();
-  gameState = "pathSelection";
+  pathCloseConfirmation();
+  gameState = showDefeat ? "pathDefeat" : "pathSelection";
   return true;
 }
 
@@ -799,7 +881,7 @@ function pathDrawMap() {
   textStyle(NORMAL);
   textSize(14);
   text(`${route.name}: reach the boss`,width/2,63);
-  pathDrawBoxButton(PATH_MENU_BUTTON, "MAIN MENU");
+  pathDrawBoxButton(PATH_MENU_BUTTON, "END RUN");
   pop();
 
   const available=pathAvailableNodes();
@@ -964,42 +1046,149 @@ function pathDrawEventResult() {
   cursor(ARROW);
 }
 
+// Shared layout for the end-of-encounter / end-of-run result screens.
+function pathDrawResultScreen(title, titleColor, lines, buttons) {
+  pathDrawBackdrop();
+  push();
+  textFont("Georgia");
+  textAlign(CENTER, CENTER);
+  noStroke();
+  fill(0, 0, 0, 120);
+  rect(150, 130, 700, 370, 18);
+  fill(titleColor);
+  textStyle(BOLD);
+  textSize(40);
+  text(title, width / 2, 190);
+  let y = 255;
+  for (const line of lines) {
+    fill(line.color || "#fff0ce");
+    textStyle(line.bold ? BOLD : NORMAL);
+    textSize(line.size || 18);
+    // With a text box, CENTER alignment centers within the box, so the box
+    // is positioned by its left edge.
+    text(line.text, width / 2 - 360, y - 28, 720, 56);
+    y += line.gap || 50;
+  }
+  for (const [box, label] of buttons) {
+    pathDrawButton(box.x, box.y, box.w, box.h, label,
+      !adventureConfirmOpen && pathPointInside(mouseX, mouseY, box));
+  }
+  pop();
+  cursor(ARROW);
+}
+
+// ENCOUNTER VICTORY: a minion was defeated; the run continues on the map.
+function pathDrawEncounterVictory() {
+  if (!pathRun || pathRun.status !== "active") {
+    gameState = "pathSelection";
+    return;
+  }
+  const enemyName = adventureResult && adventureResult.enemyName
+    ? adventureResult.enemyName : "Your enemy";
+  pathDrawResultScreen("Encounter Victory!", "#ffe0a0", [
+    { text:`You defeated ${enemyName}.`, size:21, gap:55 },
+    { text:"The path ahead awaits. Return to the map to continue your adventure.",
+      color:"#d6b5e5", size:17 }
+  ], [[PATH_RESULT_BUTTONS.single, "RETURN TO PATH"]]);
+}
+
+// TERRITORY / FINAL STORY VICTORY: the territory boss has fallen.
+// Defeating Corrupted Wolf, the final boss, shows the story ending.
 function pathDrawVictory() {
   if (!pathRun) {
     gameState = "pathSelection";
     return;
   }
-  pathDrawBackdrop();
-  const route=pathGetBossRoute(pathRun.bossId);
+  const route = pathGetBossRoute(pathRun.bossId);
+  const buttons = [
+    [PATH_RESULT_BUTTONS.primary, "NEW PATH"],
+    [PATH_RESULT_BUTTONS.secondary, "MAIN MENU"]
+  ];
+  if (route.id === "corruptedWolf") {
+    pathDrawResultScreen("The Forest Reclaimed", "#ffe0a0", [
+      { text:`${route.boss} has fallen. The corruption is finally defeated.`, size:21, gap:55 },
+      { text:"The forest is free. Your journey has brought peace back to the woodland.",
+        color:"#d6b5e5", gap:50 },
+      { text:"Your story is complete.", color:"#ffe0a0", bold:true, size:17 }
+    ], buttons);
+    return;
+  }
+  pathDrawResultScreen("Territory Completed!", "#ffe0a0", [
+    { text:`You conquered ${route.name}.`, size:21, gap:55 },
+    { text:`${route.boss} has fallen. Permanent progression was awarded.`,
+      color:"#d6b5e5", gap:50 },
+    { text:"Your journey through this territory is complete.", color:"#ffe0a0", bold:true, size:16 }
+  ], buttons);
+}
+
+// DEFEAT: the run is over; permanent progression is kept.
+function pathDrawDefeat() {
+  const result = adventureResult || {};
+  pathDrawResultScreen("Your Adventure Has Ended", "#e99b9b", [
+    { text:`You were defeated by ${result.enemyName || "the dangers of the forest"}.`, size:21, gap:55 },
+    { text:"This adventure is over, but your achievements and unlocks remain.",
+      color:"#d6b5e5", gap:50 },
+    { text:result.reason || "A new adventure can begin from the territory selection.",
+      color:"#e99b9b", bold:true, size:16 }
+  ], [
+    [PATH_RESULT_BUTTONS.primary, "NEW PATH"],
+    [PATH_RESULT_BUTTONS.secondary, "MAIN MENU"]
+  ]);
+}
+
+// "End Adventure?" / "Restart Adventure?" modal, drawn over the current screen.
+function pathDrawAdventureConfirmation() {
+  const restart = adventureConfirmAction === "restart";
+  const modal = { x:235, y:205, w:530, h:270 };
   push();
-  textFont("Georgia");
-  textAlign(CENTER,CENTER);
   noStroke();
-  fill("#ffe0a0");
+  fill(0, 0, 0, 175);
+  rect(0, 0, width, height);
+  fill(35, 23, 47);
+  stroke(190, 145, 215);
+  strokeWeight(2);
+  rect(modal.x, modal.y, modal.w, modal.h, 18);
+  noStroke();
+  textFont("Georgia");
+  fill(255, 225, 165);
+  textAlign(CENTER, CENTER);
   textStyle(BOLD);
-  textSize(38);
-  text(`${route.name} Is Complete`,width/2,210);
-  fill("#e6d5ed");
+  textSize(27);
+  text(restart ? "Restart Adventure?" : "End Adventure?", width / 2, modal.y + 43);
+  fill(235, 220, 240);
+  textAlign(CENTER, TOP);
   textStyle(NORMAL);
-  textSize(18);
-  text(`${route.boss} defeated. Permanent progression was awarded.`,width/2,265);
-  pathDrawButton(300,355,180,54,"NEW PATH",
-    pathPointInside(mouseX,mouseY,{x:300,y:355,w:180,h:54}));
-  pathDrawButton(520,355,180,54,"MAIN MENU",
-    pathPointInside(mouseX,mouseY,{x:520,y:355,w:180,h:54}));
+  textSize(16);
+  text("Your temporary path progress and adventure effects will be lost.",
+    modal.x + 30, modal.y + 90, modal.w - 60, 48);
+  text("Permanent achievements, unlocked cards, and profile progress will remain.",
+    modal.x + 30, modal.y + 140, modal.w - 60, 45);
   pop();
-  cursor(ARROW);
+  pathDrawButton(PATH_CONFIRM_BUTTONS.cancel.x, PATH_CONFIRM_BUTTONS.cancel.y,
+    PATH_CONFIRM_BUTTONS.cancel.w, PATH_CONFIRM_BUTTONS.cancel.h, "CANCEL",
+    pathPointInside(mouseX, mouseY, PATH_CONFIRM_BUTTONS.cancel));
+  pathDrawButton(PATH_CONFIRM_BUTTONS.confirm.x, PATH_CONFIRM_BUTTONS.confirm.y,
+    PATH_CONFIRM_BUTTONS.confirm.w, PATH_CONFIRM_BUTTONS.confirm.h,
+    restart ? "RESTART" : "END ADVENTURE",
+    pathPointInside(mouseX, mouseY, PATH_CONFIRM_BUTTONS.confirm));
 }
 
 // =====================================================
 // INPUT
 // =====================================================
 
-// Escape key: leaving an event preview or result never ends the run.
+// Escape key: leaving an event preview or result never ends the run;
+// leaving the map asks for confirmation first.
 function pathKeyEscape() {
+  if (adventureConfirmOpen) return cancelAdventureConfirmation();
   if (gameState === "pathEncounter") return pathReturnToMap();
   if (gameState === "pathEventResult") return pathContinueEventResult();
-  if (gameState === "pathMap" || gameState === "pathVictory") return pathEndAdventure();
+  if (gameState === "pathEncounterVictory") {
+    gameState = "pathMap";
+    return true;
+  }
+  if (gameState === "pathMap") return requestAbandon();
+  if (gameState === "pathVictory" || gameState === "pathDefeat") return pathEndAdventure();
   if (gameState === "pathSelection") {
     gameState = "mainMenu";
     return true;
@@ -1008,6 +1197,16 @@ function pathKeyEscape() {
 }
 
 function pathMousePressed() {
+  // The confirmation modal takes priority over every other screen action.
+  if (adventureConfirmOpen) {
+    if (pathPointInside(mouseX,mouseY,PATH_CONFIRM_BUTTONS.cancel)) {
+      cancelAdventureConfirmation();
+    } else if (pathPointInside(mouseX,mouseY,PATH_CONFIRM_BUTTONS.confirm)) {
+      confirmAdventureAction();
+    }
+    return false;
+  }
+
   if (gameState==="pathSelection") {
     if (pathPointInside(mouseX,mouseY,PATH_MENU_BUTTON)) {
       gameState="mainMenu";return false;
@@ -1022,7 +1221,7 @@ function pathMousePressed() {
 
   if (gameState==="pathMap") {
     if (pathPointInside(mouseX,mouseY,PATH_MENU_BUTTON)) {
-      pathEndAdventure();return false;
+      requestAbandon();return false;
     }
     for (const node of pathAvailableNodes()) {
       if (pathPointInside(mouseX,mouseY,pathNodeBounds(node))) {
@@ -1054,11 +1253,20 @@ function pathMousePressed() {
     return false;
   }
 
-  if (gameState==="pathVictory") {
-    if (pathPointInside(mouseX,mouseY,{x:300,y:355,w:180,h:54})) {
+  if (gameState==="pathEncounterVictory") {
+    if (pathPointInside(mouseX,mouseY,PATH_RESULT_BUTTONS.single)) {
+      adventureResult = null;
+      gameState="pathMap";
+    }
+    return false;
+  }
+
+  if (gameState==="pathVictory" || gameState==="pathDefeat") {
+    if (pathPointInside(mouseX,mouseY,PATH_RESULT_BUTTONS.primary)) {
       pathClearTemporaryRun();
+      adventureResult = null;
       gameState="pathSelection";
-    } else if (pathPointInside(mouseX,mouseY,{x:520,y:355,w:180,h:54})) {
+    } else if (pathPointInside(mouseX,mouseY,PATH_RESULT_BUTTONS.secondary)) {
       pathEndAdventure();
     }
   }

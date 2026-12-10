@@ -379,7 +379,7 @@
         const accepted = pathAcceptEventOffer(0.97);
         assert(accepted.outcome === "defeat" && pathRun === null, "run ended");
         assert(gameState === "pathEventResult" && pathEventResult.outcome === "defeat", "defeat shown");
-        assert(pathContinueEventResult() && gameState === "pathSelection" && pathRunNotice, "returns to selection with notice");
+        assert(pathContinueEventResult() && gameState === "pathDefeat" && adventureResult.type === "defeat", "defeat screen shown");
         assert(profile.progression.territoryCompletions === 1, "no completion credit");
         assert(profile.progression.defeatedBosses.includes("corruptedBear"), "earlier progression kept");
         assert(!profile.paths.activeAdventure && !profile.paths.pendingAdventure, "temporary state cleared");
@@ -455,7 +455,8 @@
         pathSelectNode("forest-guard");
         const { runId, encounterId } = pathRun;
         returnFromCombat("won", runId, encounterId, "forest-guard");
-        assert(gameState === "pathMap" && pathRun.currentNodeId === "forest-guard", "advanced");
+        assert(gameState === "pathEncounterVictory" && pathRun.currentNodeId === "forest-guard", "advanced to encounter victory");
+        assert(adventureResult.enemyName === "Hollowclaw", "victory names the minion");
         assert(pathRun.effects.length === 1, "adventure effects persist between encounters");
         returnFromCombat("won", runId, encounterId, "forest-guard");
         assert(!pathRun && gameState === "pathSelection" && pathRunNotice, "replay rejected");
@@ -474,7 +475,7 @@
         startRun(profile);
         pathSelectNode("forest-guard");
         returnFromCombat("lost", pathRun.runId, pathRun.encounterId, "forest-guard");
-        assert(!pathRun && gameState === "pathSelection" && pathRunNotice, "run ended");
+        assert(!pathRun && gameState === "pathDefeat" && adventureResult.enemyName === "Hollowclaw", "defeat screen names the minion");
         assert(selectedProfile.progression.territoryCompletions === 0, "no credit");
         assert(!selectedProfile.paths.pendingAdventure && !selectedProfile.paths.activeAdventure, "no retry node");
       });
@@ -493,6 +494,39 @@
         assert(STARTING.every(id => isTerritoryUnlocked(selectedProfile, id)), "starting territories unlocked");
         returnFromCombat("won", runId, encounterId, "forest-boss");
         assert(selectedProfile.progression.territoryCompletions === 1, "replay does not duplicate");
+      });
+
+      test("End Run asks for confirmation; cancel keeps the run untouched", () => {
+        startRun(makeProfile("confirm"));
+        pathRun.effects.push({ id:"c1", attribute:"outgoingDamage", percentage:50 });
+        const runId = pathRun.runId;
+        assert(pathKeyEscape() && adventureConfirmOpen && adventureConfirmAction === "abandon", "Escape on map opens confirmation");
+        assert(pathKeyEscape() && !adventureConfirmOpen, "Escape cancels confirmation");
+        assert(pathRun && pathRun.runId === runId && pathRun.effects.length === 1 && gameState === "pathMap", "run untouched");
+        assert(requestAbandon() && confirmAdventureAction(), "confirm abandons");
+        assert(!pathRun && gameState === "mainMenu" && !adventureConfirmOpen, "returned to main menu");
+        assert(!requestAbandon(), "no confirmation without an active run");
+      });
+
+      test("Restart confirmation starts a fresh run in the same territory", () => {
+        startRun(makeProfile("confirmRestart"));
+        pathRun.effects.push({ id:"c2", attribute:"outgoingDamage", percentage:50 });
+        const runId = pathRun.runId;
+        assert(requestRestartAdventure() && adventureConfirmAction === "restart", "restart confirmation");
+        assert(confirmAdventureAction() && pathRun.runId !== runId && pathRun.effects.length === 0 &&
+          gameState === "pathMap", "fresh run");
+      });
+
+      test("Defeating Corrupted Wolf routes to the final story victory", () => {
+        const profile = makeProfile("finalStory");
+        for (const id of [...STARTING, "corruptedSpikyBeast", "corruptedBird"]) win(profile, id, "fs-" + id);
+        startRun(profile, "corruptedWolf");
+        pathRun.currentNodeId = "old-shrine";
+        pathRun.completedNodeIds.push("forest-guard", "old-shrine");
+        pathSelectNode("forest-boss");
+        returnFromCombat("won", pathRun.runId, pathRun.encounterId, "forest-boss");
+        assert(gameState === "pathVictory" && pathRun.bossId === "corruptedWolf" && pathRun.status === "completed", "final victory");
+        assert(selectedProfile.progression.defeatedBosses.includes("corruptedWolf") && selectedProfile.progression.storyCompleted, "final boss recorded, story complete");
       });
 
       test("Restart and fresh entry start with no previous effects", () => {
