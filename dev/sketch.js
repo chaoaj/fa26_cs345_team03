@@ -151,14 +151,26 @@ function draw() {
       pathDrawEncounter();
       break;
 
+    case "pathEncounterVictory":
+      pathDrawEncounterVictory();
+      break;
+
     case "pathVictory":
       pathDrawVictory();
+      break;
+
+    case "pathDefeat":
+      pathDrawDefeat();
       break;
 
     default:
       console.warn("Unknown game state:", gameState);
       gameState = "startup";
       break;
+  }
+  // Draw the confirmation modal ON TOP of the current screen.
+  if (adventureConfirmOpen) {
+    pathDrawAdventureConfirmation();
   }
 }
 
@@ -168,6 +180,10 @@ function draw() {
 
 function keyPressed() {
   // Profile creation input takes priority.
+  if (adventureConfirmOpen) {
+    return false;
+  }
+
   if (
     gameState === "profileSelection" &&
     creatingProfile
@@ -238,17 +254,40 @@ function keyPressed() {
     return false;
   }
 
+  // if (
+  //   gameState === "pathMap" ||
+  //   gameState === "pathSelection" ||
+  //   gameState === "pathEncounter" ||
+  //   gameState === "pathVictory"
+  // ) {
+  //   if (gameState === "pathEncounter") {
+  //     pathCancelEncounter();
+  //   } else {
+  //     gameState = "mainMenu";
+  //   }
+  //   return false;
+  // }
+  // Prevent keyboard navigation while the confirmation modal is open.
+  if (adventureConfirmOpen) {
+    return false;
+  }
+
+  // Active adventures require confirmation before abandoning.
   if (
     gameState === "pathMap" ||
     gameState === "pathSelection" ||
-    gameState === "pathEncounter" ||
-    gameState === "pathVictory"
+    gameState === "pathEncounter"
   ) {
-    if (gameState === "pathEncounter") {
-      pathCancelEncounter();
-    } else {
-      gameState = "mainMenu";
-    }
+    requestAbandon();
+    return false;
+  }
+
+  // Victory or defeat screens return to the main menu.
+  if (
+    gameState === "pathVictory" ||
+    gameState === "pathDefeat"
+  ) {
+    gameState = "mainMenu";
     return false;
   }
 
@@ -283,7 +322,9 @@ function mousePressed() {
     case "pathMap":
     case "pathSelection":
     case "pathEncounter":
+    case "pathEncounterVictory":
     case "pathVictory":
+    case "pathDefeat":
       return pathMousePressed();
 
     default:

@@ -229,15 +229,40 @@ const PATH_NODES = [
 ];
 
 let pathRun = null;
+// =====================================================
+// ADVENTURE LIFECYCLE
+// =====================================================
+let adventureResult = null;
+let adventureConfirmAction = null;
+let adventureConfirmOpen = false;
+let adventureTerminated = false;
+
+const ADVENTURE_HANDOFF_KEY = "ww_adventure_handoff";
+const ADVENTURE_RESULT_KEY = "ww_adventure_combat_result";
+
+// Generates an ID for each adventure and encounter.
+function adventureCreateId() {
+  return Date.now().toString(36) + "-" +
+    Math.random().toString(36).slice(2);
+}
 
 function pathCreateRun() {
+  adventureTerminated = false;
+  adventureResult = null;
+
   return {
+    runId: adventureCreateId(),
+    profileId: selectedProfile ? selectedProfile.id : null,
+    classId: selectedProfile
+      ? selectedProfile.selectedClassId
+      : null,
     bossId: null,
     currentNodeId: "start",
     completedNodeIds: ["start"],
     pendingNodeId: null,
-    retryNodeId: null,
-    effects: []
+    pendingEncounterId: null,
+    effects: [],
+    status: "active"
   };
 }
 
@@ -308,23 +333,226 @@ function pathNormalizeRun(savedRun) {
   };
 }
 
+// function pathPersistRun() {
+//   if (!selectedProfile) {
+//     return;
+//   }
+
+//   if (!selectedProfile.paths || typeof selectedProfile.paths !== "object") {
+//     selectedProfile.paths = {};
+//   }
+
+//   selectedProfile.paths.branchingPath = pathRun;
+
+//   if (!saveProfiles()) {
+//     console.error("Unable to save path progression.");
+//   }
+// }
 function pathPersistRun() {
+  // Active adventures are temporary.
+  // Do not save them as resumable profile progress.
+
+  return Boolean(pathRun);
+}
+
+function clearAdventureState() {
   if (!selectedProfile) {
-    return;
+    console.error("Cannot clean up an adventure without a selected profile.");
+    return false;
   }
 
-  if (!selectedProfile.paths || typeof selectedProfile.paths !== "object") {
+  if (!selectedProfile.paths ||
+      typeof selectedProfile.paths !== "object") {
     selectedProfile.paths = {};
   }
 
-  selectedProfile.paths.branchingPath = pathRun;
+  // Keep a copy so we can restore it if saving fails.
+  const oldBranchingPath = selectedProfile.paths.branchingPath;
+  const hadOldBranchingPath =
+    Object.prototype.hasOwnProperty.call(
+      selectedProfile.paths,
+      "branchingPath"
+    );
 
+  delete selectedProfile.paths.branchingPath;
+
+  // Save the profile without changing achievements, decks, or unlocks.
   if (!saveProfiles()) {
-    console.error("Unable to save path progression.");
+    if (hadOldBranchingPath) {
+      selectedProfile.paths.branchingPath = oldBranchingPath;
+    }
+
+    console.error("Adventure cleanup could not be saved.");
+    return false;
   }
+
+  // Only clear the in-memory run after the profile save succeeds.
+  pathRun = null;
+  adventureConfirmOpen = false;
+  adventureConfirmAction = null;
+  adventureTerminated = true;
+
+  try {
+    sessionStorage.removeItem(ADVENTURE_HANDOFF_KEY);
+    sessionStorage.removeItem(ADVENTURE_RESULT_KEY);
+  } catch (error) {
+    console.error("Unable to clear temporary adventure data:", error);
+  }
+
+  return true;
+}
+
+function finishAdventure(result) {
+  if (adventureTerminated || !pathRun) {
+    return false;
+  }
+
+  if (!result || !["victory", "defeat", "abandoned"].includes(result.type)) {
+    console.error("Invalid adventure result:", result);
+    return false;
+  }
+
+  // Capture information before clearing the run.
+  const completedResult = {
+    type: result.type,
+    runId: pathRun.runId,
+    profileId: pathRun.profileId,
+    classId: pathRun.classId,
+    bossId: pathRun.bossId,
+    enemyName: result.enemyName || "Unknown enemy",
+    territoryName: result.territoryName ||
+      (pathRun.bossId
+        ? pathGetBossRoute(pathRun.bossId).name
+        : "Unknown territory"),
+    reason: result.reason || "",
+    timestamp: Date.now()
+  };
+
+  // A boss victory is a completed territory run.
+  // Actual permanent achievements and unlocks must be awarded
+  // by Mike's achievement system, not by this function.
+  adventureResult = completedResult;
+
+  // Prevent additional actions from this adventure.
+  adventureTerminated = true;
+
+  // Clear the temporary run.
+  const cleanupSucceeded = clearAdventureState();
+
+  if (!cleanupSucceeded) {
+    console.error(
+      "Adventure cleanup could not be saved. " +
+      "Do not assume permanent progression was committed."
+    );
+    return false;
+  }
+
+  // Show the result screen.
+  if (result.type === "victory") {
+    gameState = "pathVictory";
+  } else {
+    gameState = "pathDefeat";
+  }
+
+  return true;
+}
+
+function requestAbandon() {
+  if (!pathRun || adventureTerminated) {
+    return false;
+  }
+
+  adventureConfirmAction = "abandon";
+  adventureConfirmOpen = true;
+
+  return true;
+}
+
+function requestRestartAdventure() {
+  if (!pathRun || adventureTerminated) {
+    return false;
+  }
+
+  adventureConfirmAction = "restart";
+  adventureConfirmOpen = true;
+
+  return true;
+}
+
+function cancelAdventureConfirmation() {
+  adventureConfirmOpen = false;
+  adventureConfirmAction = null;
+
+  // Do not modify the current run.
+  // Its node, effects, and choices remain untouched.
+}
+
+function confirmAdventureAction() {
+  if (!adventureConfirmOpen || !adventureConfirmAction) {
+    return false;
+  }
+
+  const action = adventureConfirmAction;
+
+  adventureConfirmOpen = false;
+  adventureConfirmAction = null;
+
+  if (action === "abandon") {
+    return finishAdventure({
+      type: "abandoned",
+      reason: "The player chose to end the adventure."
+    });
+  }
+
+  if (action === "restart") {
+    const previousBossId = pathRun.bossId;
+
+    if (!clearAdventureState()) {
+      return false;
+    }
+
+    // Create a completely fresh run.
+    pathRun = pathCreateRun();
+
+    // Keep the same territory when restarting.
+    if (previousBossId) {
+      pathRun.bossId = previousBossId;
+      gameState = "pathMap";
+    } else {
+      gameState = "pathSelection";
+    }
+
+    pathPersistRun();
+
+    return true;
+  }
+
+  return false;
 }
 
 function pathOpen() {
+  // Read URL parameters first.
+  const params = new URLSearchParams(window.location.search);
+  const pathResult = params.get("pathResult");
+
+  // A lost adventure must end immediately.
+  // Do this BEFORE restoring any saved adventure.
+  if (pathResult === "lost") {
+    finishAdventure();
+
+    // Show the defeat screen.
+    gameState = "pathDefeat";
+
+    // Remove old combat results from the URL.
+    const url = new URL(window.location.href);
+    url.searchParams.delete("pathResult");
+    url.searchParams.delete("pathNode");
+    window.history.replaceState(null, "", url);
+
+    return;
+  }
+
+  // Restore the saved run only if it was not lost.
   const savedRun =
     selectedProfile &&
     selectedProfile.paths &&
@@ -332,22 +560,39 @@ function pathOpen() {
 
   pathRun = pathNormalizeRun(savedRun);
 
-  const params = new URLSearchParams(window.location.search);
   const resultNode = pathGetNode(params.get("pathNode"));
+
   const isPendingCombatResult =
     resultNode &&
     resultNode.id === pathRun.pendingNodeId &&
     (resultNode.kind === "Combat" || resultNode.kind === "Boss");
-  if (isPendingCombatResult && params.get("pathResult") === "won") {
+
+
+  let combatVictoryResolved = false;
+  // Handle successful combat.
+  if (isPendingCombatResult && pathResult === "won") {
     pathResolveCurrentEncounter();
+
+    if (resultNode.kind === "Combat") {
+      // Regular encounter: show its own victory screen.
+      gameState = "pathEncounterVictory";
+    } else if (resultNode.kind === "Boss") {
+      // Territory boss: show territory/story victory.
+      gameState = "pathVictory";
+    }
+
+    combatVictoryResolved = true;
+
   } else if (
     isPendingCombatResult &&
-    ["lost", "abandoned"].includes(params.get("pathResult"))
+    pathResult === "abandoned"
   ) {
     pathRun.pendingNodeId = null;
     pathRun.retryNodeId = resultNode.id;
     pathPersistRun();
   }
+
+  // Clean up URL parameters.
   if (params.has("pathResult") || params.has("pathNode")) {
     const url = new URL(window.location.href);
     url.searchParams.delete("pathResult");
@@ -355,10 +600,13 @@ function pathOpen() {
     window.history.replaceState(null, "", url);
   }
 
+  // Determine which screen to display.
   if (!pathRun.bossId) {
     gameState = "pathSelection";
+
   } else if (pathRun.pendingNodeId) {
     const pendingNode = pathGetNode(pathRun.pendingNodeId);
+
     if (pendingNode.kind === "Combat" || pendingNode.kind === "Boss") {
       pathRun.pendingNodeId = null;
       pathRun.retryNodeId = pendingNode.id;
@@ -367,8 +615,10 @@ function pathOpen() {
     } else {
       gameState = "pathEncounter";
     }
+
   } else if (pathRun.currentNodeId === "forest-boss") {
     gameState = "pathVictory";
+
   } else {
     gameState = "pathMap";
   }
@@ -526,7 +776,7 @@ function pathDrawHeader() {
     63
   );
 
-  pathDrawButton(24, 22, 118, 38, "MAIN MENU", false);
+  pathDrawButton(24, 22, 118, 38, "END RUN", false);
   pop();
 }
 
@@ -837,46 +1087,330 @@ function pathCancelEncounter() {
   gameState = "pathMap";
 }
 
-function pathDrawVictory() {
+
+/**
+ * ENCOUNTER VICTORY
+ * Shown when a regular combat encounter is completed.
+ * The player returns to the territory map.
+ */
+function pathDrawEncounterVictory() {
   pathDrawBackdrop();
-  const route = pathGetBossRoute(pathRun.bossId);
 
   push();
   textFont("Georgia");
   textAlign(CENTER, CENTER);
   noStroke();
+
   fill("#ffe0a0");
   textStyle(BOLD);
-  textSize(38);
-  text("The " + route.name + " Path Is Complete", width / 2, 210);
+  textSize(40);
+  text("Encounter Victory!", width / 2, 190);
 
-  fill("#e6d5ed");
+  fill("#fff0ce");
   textStyle(NORMAL);
-  textSize(18);
+  textSize(21);
+
+  const enemyName = adventureResult && adventureResult.enemyName
+    ? adventureResult.enemyName
+    : "Your enemy";
+
+  text("You defeated " + enemyName + ".", width / 2, 260);
+
+  fill("#d6b5e5");
+  textSize(17);
   text(
-    "You reached the boss after choosing your own route.",
+    "The path ahead awaits. Return to the map to continue your adventure.",
     width / 2,
-    265
+    315,
+    720,
+    60
   );
 
   pathDrawButton(
-    300, 355, 180, 54, "NEW PATH", pathPointInside(
-      mouseX, mouseY, { x: 300, y: 355, w: 180, h: 54 }
-    )
+    400, 400, 200, 55,
+    "RETURN TO PATH",
+    pathPointInside(mouseX, mouseY,
+      { x: 400, y: 400, w: 200, h: 55 })
   );
-  pathDrawButton(
-    520, 355, 180, 54, "MAIN MENU", pathPointInside(
-      mouseX, mouseY, { x: 520, y: 355, w: 180, h: 54 }
-    )
-  );
+
   pop();
   cursor(ARROW);
 }
 
+
+/**
+ * TERRITORY VICTORY
+ * Shown when the player defeats a territory boss.
+ */
+function pathDrawTerritoryVictory() {
+  pathDrawBackdrop();
+
+  const result = adventureResult;
+
+  push();
+  textFont("Georgia");
+  textAlign(CENTER, CENTER);
+  noStroke();
+
+  fill("#ffe0a0");
+  textStyle(BOLD);
+  textSize(40);
+  text("Territory Completed!", width / 2, 190);
+
+  fill("#fff0ce");
+  textStyle(NORMAL);
+  textSize(21);
+
+  const territoryName = result && result.territoryName
+    ? result.territoryName
+    : "the territory";
+
+  text("You conquered " + territoryName + ".", width / 2, 260);
+
+  fill("#d6b5e5");
+  textSize(18);
+  text(
+    "The territory boss has fallen. Your permanent rewards are retained.",
+    width / 2,
+    320,
+    720,
+    60
+  );
+
+  fill("#ffe0a0");
+  textStyle(BOLD);
+  textSize(16);
+  text("Your journey through this territory is complete.", width / 2, 365);
+
+  pathDrawButton(
+    400, 420, 200, 55,
+    "MAIN MENU",
+    pathPointInside(mouseX, mouseY,
+      { x: 400, y: 420, w: 200, h: 55 })
+  );
+
+  pop();
+  cursor(ARROW);
+}
+
+
+/**
+ * FINAL STORY VICTORY
+ * Shown when the player defeats Corrupted Wolf.
+ */
+function pathDrawFinalStoryVictory() {
+  pathDrawBackdrop();
+
+  push();
+  textFont("Georgia");
+  textAlign(CENTER, CENTER);
+  noStroke();
+
+  fill("#ffe0a0");
+  textStyle(BOLD);
+  textSize(43);
+  text("The Forest Reclaimed", width / 2, 180);
+
+  fill("#fff0ce");
+  textStyle(NORMAL);
+  textSize(22);
+  text("The corruption has finally been defeated.", width / 2, 255);
+
+  fill("#d6b5e5");
+  textSize(18);
+  text(
+    "The forest is free. Your journey has brought peace back to the woodland.",
+    width / 2,
+    315,
+    740,
+    65
+  );
+
+  fill("#ffe0a0");
+  textStyle(BOLD);
+  textSize(17);
+  text("Your story is complete.", width / 2, 375);
+
+  pathDrawButton(
+    400, 425, 200, 55,
+    "MAIN MENU",
+    pathPointInside(mouseX, mouseY,
+      { x: 400, y: 425, w: 200, h: 55 })
+  );
+
+  pop();
+  cursor(ARROW);
+}
+
+
+/**
+ * VICTORY SCREEN ROUTER
+ * Chooses the correct territory or final story screen.
+ */
+function pathDrawVictory() {
+  const finalStory =
+    adventureResult &&
+    adventureResult.bossId === "corruptedWolf";
+
+  if (finalStory) {
+    pathDrawFinalStoryVictory();
+  } else {
+    pathDrawTerritoryVictory();
+  }
+}
+
+
+/**
+ * DEFEAT SCREEN
+ * Shown when the player's adventure ends in defeat.
+ */
+function pathDrawDefeat() {
+  pathDrawBackdrop();
+
+  push();
+  textFont("Georgia");
+  textAlign(CENTER, CENTER);
+  noStroke();
+
+  fill("#e99b9b");
+  textStyle(BOLD);
+  textSize(42);
+  text("Your Adventure Has Ended", width / 2, 190);
+
+  fill("#fff0ce");
+  textStyle(NORMAL);
+  textSize(21);
+
+  const enemyName = adventureResult && adventureResult.enemyName
+    ? adventureResult.enemyName
+    : "the dangers of the forest";
+
+  text("You were defeated by " + enemyName + ".", width / 2, 265);
+
+  fill("#d6b5e5");
+  textSize(18);
+  text(
+    "This adventure is over, but your permanent rewards remain.",
+    width / 2,
+    325,
+    720,
+    60
+  );
+
+  fill("#e99b9b");
+  textStyle(BOLD);
+  textSize(16);
+  text("A new adventure can begin from the Main Menu.", width / 2, 365);
+
+  pathDrawButton(
+    400, 420, 200, 55,
+    "MAIN MENU",
+    pathPointInside(mouseX, mouseY,
+      { x: 400, y: 420, w: 200, h: 55 })
+  );
+
+  pop();
+  cursor(ARROW);
+}
+
+function pathDrawAdventureConfirmation() {
+  const modalX = 235;
+  const modalY = 205;
+  const modalW = 530;
+  const modalH = 270;
+
+  // Dark overlay
+  push();
+  noStroke();
+  fill(0, 0, 0, 175);
+  rect(0, 0, width, height);
+
+  // Modal background
+  fill(35, 23, 47);
+  stroke(190, 145, 215);
+  strokeWeight(2);
+  rect(modalX, modalY, modalW, modalH, 18);
+
+  // Title
+  noStroke();
+  fill(255, 225, 165);
+  textAlign(CENTER, CENTER);
+  textSize(27);
+  text("End Adventure?", width / 2, modalY + 43);
+
+  // Description
+  fill(235, 220, 240);
+  textAlign(CENTER, TOP);
+  textSize(16);
+
+  text(
+    "Your temporary path progress and adventure effects will be lost.",
+    modalX + 30,
+    modalY + 90,
+    modalW - 60,
+    48
+  );
+
+  text(
+    "Permanent achievements, unlocked cards, and profile progress will remain.",
+    modalX + 30,
+    modalY + 140,
+    modalW - 60,
+    45
+  );
+
+  // Cancel button
+  fill(35, 23, 47);
+  stroke(175, 125, 200);
+  strokeWeight(1.5);
+  rect(320, 395, 155, 45, 10);
+
+  noStroke();
+  fill(255, 230, 175);
+  textAlign(CENTER, CENTER);
+  textSize(14);
+  text("CANCEL", 397.5, 417.5);
+
+  // End Adventure button
+  fill(35, 23, 47);
+  stroke(175, 125, 200);
+  strokeWeight(1.5);
+  rect(525, 395, 155, 45, 10);
+
+  noStroke();
+  fill(255, 230, 175);
+  text("END ADVENTURE", 602.5, 417.5);
+
+  pop();
+}
+
+
 function pathMousePressed() {
+
+  // Confirmation modal gets priority over every other screen action.
+  if (adventureConfirmOpen) {
+
+    if (pathPointInside(mouseX, mouseY,
+      { x: 320, y: 395, w: 155, h: 45 })) {
+
+      cancelAdventureConfirmation();
+      return false;
+    }
+
+    if (pathPointInside(mouseX, mouseY,
+      { x: 525, y: 395, w: 155, h: 45 })) {
+
+      confirmAdventureAction();
+      return false;
+    }
+
+    return false;
+  }
+
   if (gameState === "pathSelection") {
     if (pathPointInside(mouseX, mouseY, { x: 24, y: 22, w: 118, h: 38 })) {
-      gameState = "mainMenu";
+      //gameState = "mainMenu";
+      requestAbandon();
       return false;
     }
 
@@ -906,7 +1440,8 @@ function pathMousePressed() {
 
   if (gameState === "pathMap") {
     if (pathPointInside(mouseX, mouseY, { x: 24, y: 22, w: 118, h: 38 })) {
-      gameState = "mainMenu";
+      //gameState = "mainMenu";
+      requestAbandon();
       return false;
     }
 
@@ -927,38 +1462,85 @@ function pathMousePressed() {
     return false;
   }
 
-  if (gameState === "pathEncounter") {
-    if (pathPointInside(mouseX, mouseY, { x: 24, y: 22, w: 118, h: 38 })) {
-      return pathCancelEncounter();
-    }
+  // if (gameState === "pathEncounter") {
+  //   if (pathPointInside(mouseX, mouseY, { x: 24, y: 22, w: 118, h: 38 })) {
+  //     return pathCancelEncounter();
+  //   }
 
-    const node = pathGetNode(pathRun && pathRun.pendingNodeId);
-    if (!node) {
+  //   const node = pathGetNode(pathRun && pathRun.pendingNodeId);
+  //   if (!node) {
+  //     gameState = "pathMap";
+  //     return false;
+  //   }
+
+  //   if (node.kind !== "Event") {
+  //     pathLaunchCombat(node);
+  //     return false;
+  //   }
+
+  //   const eventButton = { x: 350, y: 350, w: 300, h: 62 };
+  //   if (pathPointInside(mouseX, mouseY, eventButton)) {
+  //     const outcomeIndex = Math.random() < 0.5 ? 0 : 1;
+  //     pathResolveCurrentEncounter(node.outcomes[outcomeIndex].effect);
+  //   }
+  //   return false;
+  // }
+
+  // if (gameState === "pathDefeat") {
+  //     if (pathPointInside(mouseX, mouseY,
+  //     { x: 400, y: 390, w: 200, h: 55 })) {
+
+  //     gameState = "mainMenu";
+  //     } 
+  //   return false;
+  // }
+
+  // if (gameState === "pathVictory") {
+  //   if (pathPointInside(mouseX, mouseY,
+  //     { x: 400, y: 400, w: 200, h: 55 })) {
+  //     gameState = "mainMenu";
+  //   }
+  //   return false;
+  // }
+
+  // return false;
+  // ENCOUNTER VICTORY
+  // Return to the territory map after defeating an encounter.
+  if (gameState === "pathEncounterVictory") {
+    if (pathPointInside(mouseX, mouseY,
+      { x: 400, y: 400, w: 200, h: 55 })) {
+
       gameState = "pathMap";
-      return false;
+      pathPersistRun();
     }
 
-    if (node.kind !== "Event") {
-      pathLaunchCombat(node);
-      return false;
-    }
-
-    const eventButton = { x: 350, y: 350, w: 300, h: 62 };
-    if (pathPointInside(mouseX, mouseY, eventButton)) {
-      const outcomeIndex = Math.random() < 0.5 ? 0 : 1;
-      pathResolveCurrentEncounter(node.outcomes[outcomeIndex].effect);
-    }
     return false;
   }
 
-  if (gameState === "pathVictory") {
-    if (pathPointInside(mouseX, mouseY, { x: 300, y: 355, w: 180, h: 54 })) {
-      pathStartNewRun();
-    } else if (pathPointInside(mouseX, mouseY, { x: 520, y: 355, w: 180, h: 54 })) {
+  // DEFEAT
+  // The adventure has ended. Return to the main menu.
+  if (gameState === "pathDefeat") {
+    if (pathPointInside(mouseX, mouseY,
+      { x: 400, y: 420, w: 200, h: 55 })) {
+
       gameState = "mainMenu";
     }
+
     return false;
   }
 
-  return false;
+  // TERRITORY / FINAL STORY VICTORY
+  // Both victory screens return to the main menu.
+  if (gameState === "pathVictory") {
+    if (pathPointInside(mouseX, mouseY,
+      { x: 400, y: 420, w: 200, h: 55 }) ||
+      pathPointInside(mouseX, mouseY,
+      { x: 400, y: 425, w: 200, h: 55 })) {
+
+      gameState = "mainMenu";
+    }
+
+    return false;
+  }
+
 }
