@@ -25,12 +25,34 @@ function dealBearDamage(target, amount) {
   return damage;
 }
 
+// Adventure effects for this character (player only), or none outside adventures.
+function bearAdventureEffects(character) {
+  return typeof getAdventureEffectsFor === "function"
+    ? getAdventureEffectsFor(character)
+    : [];
+}
+
 function gainBearArmor(player, amount) {
-  // Armor is permanent until damaged.
+  // Armor generation modifies newly gained armor only, never existing armor.
+  if (typeof applyAdventureAttribute === "function") {
+    amount = applyAdventureAttribute(
+      amount,
+      "armorGeneration",
+      bearAdventureEffects(player)
+    );
+  }
   player.armor = (player.armor ?? 0) + amount;
 }
 
 function healBear(player, amount) {
+  // Healing effectiveness is applied before the maximum Sanity cap.
+  if (typeof applyAdventureAttribute === "function") {
+    amount = applyAdventureAttribute(
+      amount,
+      "healingEffectiveness",
+      bearAdventureEffects(player)
+    );
+  }
   player.sanity = Math.min(
     player.maxSanity,
     player.sanity + amount
@@ -41,19 +63,29 @@ function applyBearBleed(target, amount) {
   target.bleed = (target.bleed ?? 0) + amount;
 }
 
-function bearAttack(player, target, damage) {
+// ordinaryPercentage lets callers (e.g. Owl Insight) contribute a percentage
+// bonus to the same additive stage as Primal Fury and adventure damage.
+function bearAttack(player, target, damage, ordinaryPercentage = 0) {
   let total = damage;
 
-  // Charge adds damage to the next attack.
+  // Charge adds flat damage to the next attack (before percentages).
   if (player.nextAttackBonus > 0) {
     total += player.nextAttackBonus;
     player.nextAttackBonus = 0;
   }
 
-  // Primal Fury strengthens the next 2 attacks.
+  // Primal Fury strengthens the next 2 attacks (+50%).
+  let percentage = Number.isFinite(ordinaryPercentage) ? ordinaryPercentage : 0;
   if (player.furyAttacks > 0) {
-    total = Math.floor(total * 1.5);
+    percentage += 50;
     player.furyAttacks--;
+  }
+
+  // All percentage modifiers add together, then apply once.
+  if (typeof applyAdditiveDamage === "function") {
+    total = applyAdditiveDamage(total, bearAdventureEffects(player), percentage);
+  } else {
+    total = Math.floor(total * (1 + percentage / 100));
   }
 
   return dealBearDamage(target, total);

@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Card Damage Tests</title>
+</head>
+<body>
+  <pre id="results"></pre>
+
+  <script src="classes/bear/bearAbilities.js"></script>
+  <script src="classes/owl/owlAbilities.js"></script>
+  <script src="classes/bunny/bunnyAbilities.js"></script>
+  <script src="classes/wolf/wolfAbilities.js"></script>
+  <script src="classes/boss/corruptedBear/corruptedBearAbilities.js"></script>
+  <script src="classes/boss/corruptedOwl/corruptedOwlAbilities.js"></script>
+  <script src="classes/boss/corruptedDeer/corruptedDeerAbilities.js"></script>
+  <script src="classes/boss/corruptedSpikyBeast/corruptedSpikyBeastAbilities.js"></script>
+  <script src="classes/boss/corruptedBird/corruptedBirdAbilities.js"></script>
+  <script src="classes/boss/corruptedRabbit/corruptedRabbitAbilities.js"></script>
+  <script src="classes/boss/corruptedWolf/corruptedWolfAbilities.js"></script>
+  <script src="classes/boss/corruptedBear/corruptedBear.js"></script>
+  <script src="classes/boss/corruptedOwl/corruptedOwl.js"></script>
+  <script src="classes/boss/corruptedDeer/corruptedDeer.js"></script>
+  <script src="classes/boss/corruptedSpikyBeast/corruptedSpikyBeast.js"></script>
+  <script src="classes/boss/corruptedBird/corruptedBird.js"></script>
+  <script src="classes/boss/corruptedRabbit/corruptedRabbit.js"></script>
+  <script src="classes/boss/corruptedWolf/corruptedWolf.js"></script>
+
+  <script>
+    function assert(condition, message) {
+      if (!condition) throw new Error(message);
+    }
+
+    const results = [];
+    try {
+      const playerTarget = () => ({
+        side:"enemy",
+        maxSanity:100,
+        sanity:100,
+        armor:0,
+        energy:10
+      });
+      const player = () => ({
+        side:"player",
+        maxSanity:100,
+        sanity:100,
+        armor:0,
+        energy:10
+      });
+
+      const bearDamageCards = [
+        ["swipe",bearSwipe,8],
+        ["bite",bearBite,12],
+        ["claw",bearClaw,6],
+        ["bearHug",bearHug,10],
+        ["charge",bearCharge,12],
+        ["maul",bearMaul,16],
+        ["lacerate",bearLacerate,10],
+        ["counterClaw",bearCounterClaw,0]
+      ];
+      for (const [name, ability, expected] of bearDamageCards) {
+        if (expected <= 0) continue;
+        const p=player(), t=playerTarget();
+        ability(p,t);
+        assert(t.sanity < 100, "Bear "+name+" did not reduce target health");
+      }
+
+      const bunnyDamageCards = [
+        ["quickStrike",bunnyQuickStrike],
+        ["toxicScratch",bunnyToxicScratch],
+        ["venomStrike",bunnyVenomStrike],
+        ["doubleKick",bunnyDoubleKick],
+        ["toxicSlash",bunnyToxicSlash],
+        ["deepCut",bunnyDeepCut],
+        ["infectiousWound",bunnyInfectiousWound],
+        ["bladeDance",bunnyBladeDance],
+        ["venomousAmbush",bunnyVenomousAmbush],
+        ["rapidReflexes",bunnyRapidReflexes],
+        ["virulentStrike",bunnyVirulentStrike],
+        ["bloodRemedy",bunnyBloodRemedy],
+        ["relentlessAssault",bunnyRelentlessAssault],
+        ["toxicOverload",bunnyToxicOverload],
+        ["venomExecution",bunnyVenomExecution]
+      ];
+      for (const [name, ability] of bunnyDamageCards) {
+        const p=player(), t=playerTarget();
+        ability(p,t,{combo:0,overcharge:0});
+        assert(t.sanity < 100, "Bunny "+name+" did not reduce target health");
+      }
+
+      const owlDamageCards = [
+        ["razorFeathers",owlRazorFeathers],
+        ["wingGust",owlWingGust],
+        ["piercingQuill",owlPiercingQuill],
+        ["featherVolley",owlFeatherVolley],
+        ["sharpenedPlumage",owlSharpenedPlumage],
+        ["silentPursuit",owlSilentPursuit],
+        ["featherBarrage",owlFeatherBarrage],
+        ["descendingStrike",owlDescendingStrike],
+        ["predatoryVision",owlPredatoryVision],
+        ["calculatedAssault",owlCalculatedAssault],
+        ["fatalDescent",owlFatalDescent],
+        ["midnightHunt",owlMidnightHunt]
+      ];
+      for (const [name, ability] of owlDamageCards) {
+        const p=player(), t=playerTarget();
+        ability(p,t,{combo:0,overcharge:0});
+        assert(t.sanity < 100, "Owl "+name+" did not reduce target health");
+      }
+
+      const wolfDamageCards = [
+        ["fangStrike",wolfFangStrike],
+        ["swiftFang",wolfSwiftFang],
+        ["savageClaw",wolfSavageClaw],
+        ["coordinatedStrike",wolfCoordinatedStrike],
+        ["huntingGrounds",wolfHuntingGrounds],
+        ["flankingAttack",wolfFlankingAttack],
+        ["predatoryInstinct",wolfPredatoryInstinct],
+        ["packTactics",wolfPackTactics],
+        ["moonlitHunt",wolfMoonlitHunt]
+      ];
+      for (const [name, ability] of wolfDamageCards) {
+        const p=player(), t=playerTarget();
+        ability(p,t,{combo:0,overcharge:0});
+        assert(t.sanity < 100, "Wolf "+name+" did not reduce target health");
+      }
+
+      const bearBossCards = [
+        ["rottingSwipe",corruptedBearRottingSwipe],
+        ["infectedBite",corruptedBearInfectedBite],
+        ["festeringClaws",corruptedBearFesteringClaws],
+        ["maddeningRoar",corruptedBearMaddeningRoar],
+        ["ravagingCharge",corruptedBearRavagingCharge],
+        ["crushingEmbrace",corruptedBearCrushingEmbrace],
+        ["witheringMaul",corruptedBearWitheringMaul],
+        ["corruptionEruption",corruptedBearCorruptionEruption]
+      ];
+      for (const [name, ability] of bearBossCards) {
+        const b={maxSanity:500,sanity:500,armor:0};
+        const t=player();
+        ability(b,t);
+        assert(t.sanity < 100, "Boss Bear "+name+" did not reduce player health");
+      }
+
+      const otherBossDamageCards = [
+        ["Owl",corruptedOwlShatteredFeathers,{maxSanity:350,sanity:350,armor:0,exhaustion:0,temporaryExhaustion:0}],
+        ["Deer",corruptedDeerThornStrike,{maxSanity:400,sanity:400,armor:0}],
+        ["Spiky Beast",corruptedSpikyBeastBarbedStrike,{maxSanity:500,sanity:500,armor:0,spikes:0,corruption:0}],
+        ["Bird",corruptedBirdRapidPeck,{maxSanity:250,sanity:250,armor:0,flight:0}],
+        ["Rabbit",corruptedRabbitVenomousScratch,{maxSanity:600,sanity:600,armor:0}],
+        ["Wolf",corruptedWolfCorruptedScratch,{maxSanity:750,sanity:750,armor:0,instability:0}]
+      ];
+      for (const [name, ability, boss] of otherBossDamageCards) {
+        const target=player();
+        ability(boss,target);
+        assert(target.sanity < 100, "Boss "+name+" did not reduce player health");
+      }
+
+      results.push("PASS: player and boss damage cards reduced Sanity");
+    } catch (error) {
+      results.push("FAIL: " + error.message);
+    }
+    document.getElementById("results").textContent = results.join("\n");
+  </script>
+</body>
+</html>

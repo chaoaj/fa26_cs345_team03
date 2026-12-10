@@ -151,6 +151,10 @@ function draw() {
       pathDrawEncounter();
       break;
 
+    case "pathEventResult":
+      pathDrawEventResult();
+      break;
+
     case "pathVictory":
       pathDrawVictory();
       break;
@@ -242,13 +246,11 @@ function keyPressed() {
     gameState === "pathMap" ||
     gameState === "pathSelection" ||
     gameState === "pathEncounter" ||
+    gameState === "pathEventResult" ||
     gameState === "pathVictory"
   ) {
-    if (gameState === "pathEncounter") {
-      pathCancelEncounter();
-    } else {
-      gameState = "mainMenu";
-    }
+    // Leaving an event preview or result never ends the run.
+    pathKeyEscape();
     return false;
   }
 
@@ -283,6 +285,7 @@ function mousePressed() {
     case "pathMap":
     case "pathSelection":
     case "pathEncounter":
+    case "pathEventResult":
     case "pathVictory":
       return pathMousePressed();
 
