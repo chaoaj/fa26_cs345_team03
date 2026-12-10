@@ -1,0 +1,585 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Adventure Rule Tests</title>
+  <style>
+    body { font-family: monospace; background: #150d1f; color: #eadbf0; }
+    .pass { color: #a9e3b4; }
+    .fail { color: #ff8a8a; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1 id="summary">Adventure Rule Tests</h1>
+  <pre id="results"></pre>
+  <script src="profiles.js"></script>
+  <script src="pathing.js"></script>
+  <script src="combat/adventureModifiers.js"></script>
+  <script src="classes/bear/bearAbilities.js"></script>
+  <script src="classes/owl/owlAbilities.js"></script>
+  <script src="classes/minions/minionCatalog.js"></script>
+  <script>
+    // Deterministic, non-GUI tests for issue #42. Open this page in a browser.
+    // The real saved profiles are backed up and restored around the tests.
+    const savedProfilesBackup = localStorage.getItem(PROFILE_STORAGE_KEY);
+    const results = [];
+    let failures = 0;
+    let player = null;               // combat globals read by adventure helpers
+    let pathAdventureEffects = [];
+    var gameState = "mainMenu";
+    var mouseX = 0, mouseY = 0;
+    const navigations = [];
+    pathNavigate = url => navigations.push(url);
+    window.validateFullDeck = () => ({ valid:true });
+
+    function assert(condition, message) {
+      if (!condition) throw new Error(message);
+    }
+
+    function test(name, body) {
+      try {
+        body();
+        results.push(["PASS", name]);
+      } catch (error) {
+        failures++;
+        results.push(["FAIL", name + " -> " + error.message]);
+      }
+    }
+
+    function makeDeck(classId = "bear", id = "test-deck") {
+      return {
+        id,
+        classId,
+        cards:Array.from({length:40}, (_, index) => index < 20 ? "combat" + index : "energy")
+      };
+    }
+
+    function makeProfile(id, classId = "bear") {
+      const profile = {
+        id,
+        selectedClassId:classId,
+        achievements:[],
+        savedDecks:[makeDeck(classId, id + "-deck")],
+        paths:{},
+        progression:{ unlockedTerritories:[], defeatedBosses:[], territoryCompletions:0, storyCompleted:false }
+      };
+      normalizeProfileProgression(profile);
+      return profile;
+    }
+
+    function win(profile, bossId, runId, classId = "bear") {
+      return recordBossVictory(profile, classId, bossId, bossId, runId);
+    }
+
+    // Starts a run for the given profile with a stubbed equipped deck.
+    function startRun(profile, territoryId = "corruptedBear", classId = profile.selectedClassId) {
+      profiles = [profile];
+      selectedProfile = profile;
+      pathClearTemporaryRun();
+      assert(pathStartNewRun(classId, territoryId, makeDeck(classId)), "run should start");
+      navigations.length = 0;
+    }
+
+    function fixedRandom(values) {
+      let index = 0;
+      return () => values[Math.min(index++, values.length - 1)];
+    }
+
+    const STARTING = ["corruptedBear","corruptedOwl","corruptedRabbit","corruptedDeer"];
+    const ADVANCED = ["corruptedSpikyBeast","corruptedBird"];
+
+    try {
+      // ---------------------------------------------------------------
+      // Territory selection and permanent progression
+      // ---------------------------------------------------------------
+      test("Class selection grants its own starting territory only", () => {
+        const expected = { bear:"corruptedBear", owl:"corruptedOwl", bunny:"corruptedRabbit", wolf:"corruptedDeer" };
+        for (const [classId, territory] of Object.entries(expected)) {
+          const profile = makeProfile("class-" + classId, classId);
+          assert(isTerritoryUnlocked(profile, territory), classId + " should unlock " + territory);
+          const others = STARTING.filter(id => id !== territory);
+          assert(others.every(id => !isTerritoryUnlocked(profile, id)), classId + " should not unlock other starting territories");
+          assert(!isTerritoryUnlocked(profile, "corruptedWolf"), "Wolf class must not grant the Wolf boss territory");
+        }
+      });
+
+      test("Selecting another class adds its territory and keeps earlier grants", () => {
+        const profile = makeProfile("switch", "bear");
+        profiles = [profile];
+        selectedProfile = profile;
+        assert(setSelectedClassId("owl"), "class change should save");
+        assert(isTerritoryUnlocked(profile, "corruptedOwl") && isTerritoryUnlocked(profile, "corruptedBear"),
+          "Bear and Owl should both be available");
+        assert(PROFILE_CLASS_IDS.length === 4, "All four classes remain selectable");
+      });
+
+      test("First starting boss victory unlocks all four starting territories", () => {
+        const profile = makeProfile("first-win", "owl");
+        assert(win(profile, "corruptedOwl", "run-1", "owl"), "victory should record");
+        assert(STARTING.every(id => isTerritoryUnlocked(profile, id)), "all starting territories unlocked");
+        assert(ADVANCED.every(id => !isTerritoryUnlocked(profile, id)), "advanced remain locked");
+      });
+
+      test("Repeating Bear four times does not unlock advanced territories", () => {
+        const profile = makeProfile("repeat");
+        for (let i = 0; i < 4; i++) assert(win(profile, "corruptedBear", "repeat-" + i), "repeat should record");
+        assert(ADVANCED.every(id => !isTerritoryUnlocked(profile, id)), "advanced must stay locked");
+        assert(profile.progression.territoryCompletions === 4, "each repeat counts as a completion");
+      });
+
+      test("Four distinct starting bosses unlock both advanced territories, not Wolf", () => {
+        const profile = makeProfile("four");
+        STARTING.forEach((id, i) => assert(win(profile, id, "four-" + i), "win " + id));
+        assert(ADVANCED.every(id => isTerritoryUnlocked(profile, id)), "both advanced unlocked");
+        assert(!isTerritoryUnlocked(profile, "corruptedWolf"), "Wolf still locked");
+        assert(profile.achievements.includes("Woodland Protector"), "Woodland Protector awarded");
+        win(profile, "corruptedSpikyBeast", "four-spiky");
+        assert(!isTerritoryUnlocked(profile, "corruptedWolf"), "one advanced boss alone does not unlock Wolf");
+      });
+
+      test("Six distinct bosses unlock Wolf; a single class completes all seven", () => {
+        const profile = makeProfile("six");
+        [...STARTING, ...ADVANCED].forEach((id, i) => assert(win(profile, id, "six-" + i), "win " + id));
+        assert(isTerritoryUnlocked(profile, "corruptedWolf"), "Wolf unlocked");
+        assert(profile.achievements.includes("Into the Darkness"), "Into the Darkness awarded");
+        assert(win(profile, "corruptedWolf", "six-wolf"), "Wolf victory records");
+        assert(profile.progression.storyCompleted, "story completed");
+        assert(profile.achievements.includes("The Forest Reclaimed"), "final achievement awarded");
+        assert(profile.progression.bossVictories.every(v => v.classId === "bear"), "single class did it all");
+        assert(isTerritoryUnlocked(profile, "corruptedBear"), "earlier territories remain replayable");
+      });
+
+      test("Every boss victory awards its achievement", () => {
+        const names = {
+          corruptedBear:"Breaking the Guardian", corruptedOwl:"Eyes in the Darkness",
+          corruptedRabbit:"Beyond the Shadows", corruptedDeer:"Fallen Divinity",
+          corruptedSpikyBeast:"Breaking the Carapace", corruptedBird:"Silencing the Song"
+        };
+        const profile = makeProfile("achievements");
+        Object.keys(names).forEach((id, i) => win(profile, id, "ach-" + i));
+        assert(Object.values(names).every(name => profile.achievements.includes(name)), "all boss achievements present");
+      });
+
+      test("Locked territories reject victories and direct selection", () => {
+        const profile = makeProfile("locked");
+        assert(!win(profile, "corruptedOwl", "locked-owl"), "locked starting territory victory rejected");
+        assert(!win(profile, "corruptedWolf", "locked-wolf"), "locked Wolf victory rejected");
+        assert(profile.progression.defeatedBosses.length === 0, "nothing recorded");
+        profiles = [profile];
+        selectedProfile = profile;
+        assert(!pathSelectBossRoute("corruptedOwl"), "selection handler rejects locked Owl");
+        assert(!pathStartNewRun("bear", "corruptedWolf", makeDeck()), "direct start rejects locked Wolf");
+      });
+
+      test("Duplicate run IDs never duplicate a completion", () => {
+        const profile = makeProfile("dupe");
+        assert(win(profile, "corruptedBear", "same-run"), "first record");
+        assert(win(profile, "corruptedBear", "same-run"), "duplicate reports already recorded");
+        assert(profile.progression.territoryCompletions === 1, "counted once");
+        assert(!win(profile, "corruptedOwl", "same-run"), "a run cannot complete a second territory");
+      });
+
+      test("Profile progression is isolated", () => {
+        const a = makeProfile("iso-a");
+        const b = makeProfile("iso-b", "owl");
+        win(a, "corruptedBear", "iso-run");
+        assert(isTerritoryUnlocked(a, "corruptedRabbit"), "A unlocked");
+        assert(!isTerritoryUnlocked(b, "corruptedRabbit"), "B unaffected");
+      });
+
+      test("Migration keeps decks and achievements and cannot skip tiers", () => {
+        const legacy = {
+          id:"legacy", selectedClassId:"bear",
+          savedDecks:[makeDeck("bear", "keep-me")],
+          achievements:["Some Earlier Achievement"],
+          progression:{ unlockedTerritories:["corruptedBear","corruptedOwl","corruptedWolf"], defeatedBosses:["corruptedBear"] }
+        };
+        normalizeProfileProgression(legacy);
+        assert(legacy.savedDecks[0].id === "keep-me", "deck kept");
+        assert(legacy.achievements.includes("Some Earlier Achievement"), "achievement kept");
+        assert(STARTING.every(id => isTerritoryUnlocked(legacy, id)), "starting unlocked from Bear victory");
+        assert(!isTerritoryUnlocked(legacy, "corruptedWolf"), "stale Wolf unlock is not trusted");
+      });
+
+      // ---------------------------------------------------------------
+      // Territory and map definitions
+      // ---------------------------------------------------------------
+      test("Seven territories with catalog-matching boss and minion identities", () => {
+        assert(PATH_BOSS_ROUTES.length === 7, "seven territories");
+        for (const route of PATH_BOSS_ROUTES) {
+          const minion = getMinionDefinition(route.minionId);
+          assert(minion && minion.bossId === route.id && minion.name === route.minion, route.id + " minion matches catalog");
+          assert(route.boss && route.background, route.id + " has boss and background");
+        }
+      });
+
+      test("Each path's minion uses its own portrait asset", () => {
+        const portraits = new Set();
+        for (const route of PATH_BOSS_ROUTES) {
+          const minion = getMinionDefinition(route.minionId);
+          const expected = "assets/minions/" +
+            route.minionId.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase()) + ".png";
+          assert(minion.portrait === expected,
+            `${route.id}: ${route.minion} portrait is ${minion.portrait}, expected ${expected}`);
+          assert(!portraits.has(minion.portrait), minion.portrait + " is shared by two paths");
+          portraits.add(minion.portrait);
+        }
+        assert(portraits.size === 7, "seven distinct minion portraits");
+      });
+
+      function routesFrom(nodeId, events = 0) {
+        const node = pathGetNode(nodeId);
+        const nextEvents = events + (node.kind === "Event" ? 1 : 0);
+        const children = PATH_NODES.filter(candidate => candidate.parents.includes(nodeId));
+        if (node.kind === "Boss") return [nextEvents];
+        assert(children.length > 0, nodeId + " is a dead end");
+        return children.flatMap(child => routesFrom(child.id, nextEvents));
+      }
+
+      test("Every route reaches the boss with at most two event opportunities", () => {
+        const routes = routesFrom("start");
+        assert(routes.length > 0 && routes.every(count => count <= 2), "event limit");
+      });
+
+      test("Every minion starts at 150 Sanity with each corruption level", () => {
+        for (const route of PATH_BOSS_ROUTES) {
+          for (const level of [0.25, 0.5, 0.75]) {
+            const spec = pathCreateMinionSpec(route, level);
+            assert(spec.maxSanity === 150 && spec.damageMultiplier === level && spec.bossId === route.id, route.id);
+          }
+        }
+        assert(pathRollMinionEffectiveness(0) === 0.25, "25% at 0");
+        assert(pathRollMinionEffectiveness(1/3 - 1e-9) === 0.25, "25% below 1/3");
+        assert(pathRollMinionEffectiveness(1/3) === 0.5, "50% at 1/3");
+        assert(pathRollMinionEffectiveness(2/3) === 0.75, "75% at 2/3");
+        assert(pathRollMinionEffectiveness(0.999999) === 0.75, "75% near 1");
+      });
+
+      // ---------------------------------------------------------------
+      // Run initialization and navigation
+      // ---------------------------------------------------------------
+      test("Fresh run: start node, no effects, deck snapshot", () => {
+        const profile = makeProfile("fresh");
+        const deck = makeDeck();
+        profiles = [profile];
+        selectedProfile = profile;
+        assert(pathStartNewRun("bear", "corruptedBear", deck), "starts");
+        assert(pathRun.currentNodeId === "start" && pathRun.effects.length === 0, "clean start");
+        assert(pathRun.deckSnapshot !== deck && pathRun.deckSnapshot.cards.length === 40, "snapshot copy");
+        deck.cards.length = 0;
+        assert(pathRun.deckSnapshot.cards.length === 40, "later deck edits do not affect the run");
+      });
+
+      test("Only connected unresolved children can be selected", () => {
+        startRun(makeProfile("nav"));
+        assert(!pathSelectNode("forest-boss"), "cannot jump to boss");
+        assert(!pathSelectNode("old-shrine"), "cannot skip a level");
+        pathRun.completedNodeIds.push("forest-guard");
+        pathRun.currentNodeId = "forest-guard";
+        assert(!pathAvailableNodes().some(n => n.id === "moonwell"), "bypassed branch not offered");
+        assert(!pathSelectNode("moonwell"), "bypassed branch cannot be farmed");
+      });
+
+      test("Minion launch passes identity and rolls corruption once", () => {
+        startRun(makeProfile("launch"));
+        pathRandom = fixedRandom([0.5]);
+        assert(pathSelectNode("forest-guard"), "launches");
+        pathRandom = Math.random;
+        const url = new URL(navigations[0], "http://x/");
+        const enemies = JSON.parse(url.searchParams.get("enemies"));
+        assert(enemies.length === 1 && enemies[0].id === "hollowclaw" && enemies[0].maxSanity === 150, "single minion");
+        assert(enemies[0].damageMultiplier === 0.5 && pathRun.minionCorruption === 0.5, "corruption stored");
+        assert(selectedProfile.paths.pendingAdventure.minionCorruption === 0.5, "pending run stores corruption");
+        assert(url.searchParams.get("runId") === pathRun.runId &&
+          url.searchParams.get("encounterId") === pathRun.encounterId, "run and encounter identity");
+      });
+
+      test("Boss launch identifies the territory boss for all seven territories", () => {
+        const profile = makeProfile("bosses");
+        [...STARTING, ...ADVANCED].forEach((id, i) => win(profile, id, "b-" + i));
+        for (const route of PATH_BOSS_ROUTES) {
+          startRun(profile, route.id);
+          pathRun.currentNodeId = "old-shrine";
+          pathRun.completedNodeIds.push("forest-guard", "old-shrine");
+          assert(pathSelectNode("forest-boss"), route.id + " boss launches");
+          const url = new URL(navigations[0], "http://x/");
+          assert(url.searchParams.get("boss") === route.id && url.searchParams.get("territory") === route.id, route.id);
+        }
+      });
+
+      // ---------------------------------------------------------------
+      // Events
+      // ---------------------------------------------------------------
+      test("Category and outcome boundaries", () => {
+        assert(pathRollCategory(0) === "ordinary" && pathRollCategory(0.4999999) === "ordinary", "ordinary");
+        assert(pathRollCategory(0.5) === "dangerous" && pathRollCategory(0.9999) === "dangerous", "dangerous");
+        assert(pathRollOutcome("ordinary", 0.5999999) === "buff" && pathRollOutcome("ordinary", 0.6) === "curse", "ordinary outcomes");
+        assert(pathRollOutcome("dangerous", 0.5999999) === "buff" && pathRollOutcome("dangerous", 0.6) === "curse", "dangerous buff/curse");
+        assert(pathRollOutcome("dangerous", 0.9499999) === "curse" && pathRollOutcome("dangerous", 0.95) === "defeat", "defeat boundary");
+        for (let v = 0; v < 1; v += 0.001) assert(pathRollOutcome("ordinary", v) !== "defeat", "ordinary never defeats");
+        const ordinary = pathGenerateEvent(0, 0);
+        const dangerous = pathGenerateEvent(0.5, 0.99);
+        assert(ordinary.buffMagnitude === 100 && ordinary.curseMagnitude === -25, "ordinary magnitudes");
+        assert(dangerous.buffMagnitude === 200 && dangerous.attribute === "armorGeneration", "dangerous magnitudes");
+      });
+
+      test("Inspecting and returning keeps the same offer and changes nothing", () => {
+        startRun(makeProfile("inspect"));
+        assert(pathSelectNode("moonwell") && gameState === "pathEncounter", "opens event");
+        const offerId = pathEventOffer.id;
+        assert(pathReturnToMap() && gameState === "pathMap", "returns to map");
+        assert(pathRun.status === "active" && pathRun.effects.length === 0, "no effect, run alive");
+        assert(pathRun.currentNodeId === "start", "did not advance");
+        pathSelectNode("moonwell");
+        assert(pathEventOffer.id === offerId, "same offer on revisit");
+        pathKeyEscape();
+        assert(pathRun && pathRun.status === "active" && gameState === "pathMap", "Escape is safe");
+        pathSelectNode("moonwell");
+        mouseX = 80; mouseY = 40;   // BACK TO MAP button
+        pathMousePressed();
+        assert(pathRun && gameState === "pathMap", "Back to Map is safe");
+      });
+
+      test("Declining locks the deal and requires the minion", () => {
+        startRun(makeProfile("decline"));
+        pathSelectNode("moonwell");
+        assert(pathDeclineEvent(), "decline launches minion");
+        assert(navigations.length === 1 && navigations[0].includes("enemies="), "minion combat");
+        assert(pathRun.effects.length === 0 && pathRun.currentNodeId === "start", "no effect, no advance");
+        assert(pathAcceptEventOffer(0) === null, "cannot accept after declining");
+        pathEncounterResolved = false;
+        gameState = "pathMap";
+        pathSelectNode("moonwell");
+        assert(navigations.length === 2 && gameState !== "pathEncounter", "revisiting goes straight to the minion");
+      });
+
+      test("Accepting resolves once and Continue advances exactly one node", () => {
+        startRun(makeProfile("accept"));
+        pathSelectNode("moonwell");
+        pathRun.eventOffers.moonwell = { ...pathGenerateEvent(0, 0), nodeId:"moonwell" };
+        const accepted = pathAcceptEventOffer(0);
+        assert(accepted && accepted.outcome === "buff", "buff");
+        assert(gameState === "pathEventResult" && pathEventResult.percentage === 100 &&
+          pathEventResult.attributeLabel === "Maximum Sanity", "result popup values");
+        assert(pathAcceptEventOffer(0) === null, "double click ignored");
+        assert(pathRun.effects.length === 1, "one effect");
+        mouseX = 500; mouseY = 432;
+        pathMousePressed();
+        assert(gameState === "pathMap" && pathRun.currentNodeId === "moonwell", "advanced to moonwell");
+        assert(!pathContinueEventResult() && pathRun.currentNodeId === "moonwell", "repeat Continue ignored");
+        assert(pathRun.effects.length === 1, "still one effect");
+      });
+
+      test("Fatal dangerous deal ends the run and keeps permanent progression", () => {
+        const profile = makeProfile("fatal");
+        win(profile, "corruptedBear", "fatal-earlier");
+        startRun(profile);
+        pathSelectNode("moonwell");
+        pathRun.eventOffers.moonwell = { ...pathGenerateEvent(0.9, 0), nodeId:"moonwell" };
+        const accepted = pathAcceptEventOffer(0.97);
+        assert(accepted.outcome === "defeat" && pathRun === null, "run ended");
+        assert(gameState === "pathEventResult" && pathEventResult.outcome === "defeat", "defeat shown");
+        assert(pathContinueEventResult() && gameState === "pathDefeat" && adventureResult.type === "defeat", "defeat screen shown");
+        assert(profile.progression.territoryCompletions === 1, "no completion credit");
+        assert(profile.progression.defeatedBosses.includes("corruptedBear"), "earlier progression kept");
+        assert(!profile.paths.activeAdventure && !profile.paths.pendingAdventure, "temporary state cleared");
+      });
+
+      // ---------------------------------------------------------------
+      // Modifier arithmetic
+      // ---------------------------------------------------------------
+      test("Additive modifier arithmetic matches the issue table", () => {
+        const sanity = effects => applyAdventureAttribute(100, "maximumSanity", effects);
+        const e = p => ({ attribute:"maximumSanity", percentage:p });
+        assert(sanity([e(100)]) === 200, "ordinary buff");
+        assert(sanity([e(200)]) === 300, "dangerous buff");
+        assert(sanity([e(-25)]) === 75, "curse");
+        assert(sanity([e(100), e(100)]) === 300, "two ordinary");
+        assert(sanity([e(200), e(200)]) === 500, "two dangerous");
+        assert(sanity([e(-25), e(-25)]) === 50, "two curses");
+        assert(sanity([e(100), e(-25)]) === 175, "ordinary + curse");
+        assert(sanity([e(200), e(-25)]) === 275, "dangerous + curse");
+      });
+
+      test("Attributes are independent", () => {
+        const effects = [{ attribute:"outgoingDamage", percentage:200 }, { attribute:"healingEffectiveness", percentage:-25 }];
+        assert(applyAdventureAttribute(100, "healingEffectiveness", effects) === 75, "healing curse");
+        assert(applyAdventureAttribute(100, "armorGeneration", effects) === 100, "armor untouched");
+        assert(applyAdventureAttribute(100, "maximumSanity", effects) === 100, "max Sanity untouched");
+        assert(applyAdditiveDamage(100, effects, 50) === 350, "damage adds ordinary +50%");
+        assert(applyAdditiveDamage(100, [{ attribute:"outgoingDamage", percentage:100 }], 50) === 250, "issue example: 250");
+      });
+
+      test("Combat helpers apply adventure effects to the player only, once", () => {
+        pathAdventureEffects = [
+          { attribute:"outgoingDamage", percentage:100 },
+          { attribute:"healingEffectiveness", percentage:100 },
+          { attribute:"armorGeneration", percentage:-25 }
+        ];
+        player = { sanity:50, maxSanity:200, armor:0, furyAttacks:1, nextAttackBonus:0 };
+        const enemy = { sanity:150, maxSanity:150, armor:0, furyAttacks:0, nextAttackBonus:0 };
+        bearAttack(player, enemy, 10);
+        assert(enemy.sanity === 125, "Fury +50% and adventure +100% add: 10 -> 25 (got " + (150 - enemy.sanity) + ")");
+        bearAttack(enemy, player, 10);
+        assert(player.sanity === 40, "enemy attacks get no player bonus");
+        healBear(player, 10);
+        assert(player.sanity === 60, "healing doubled");
+        player.sanity = 195;
+        healBear(player, 10);
+        assert(player.sanity === 200, "capped at max after scaling");
+        gainBearArmor(player, 8);
+        assert(player.armor === 6, "armor generation curse on new armor");
+        gainBearArmor(enemy, 8);
+        assert(enemy.armor === 8, "enemy armor unaffected");
+        player.insight = 100;
+        enemy.sanity = 150; enemy.armor = 0;
+        owlHit(player, enemy, 30, 4);
+        assert(enemy.sanity === 60, "Owl Insight +100% and adventure +100% add: 30 -> 90 (got " + (150 - enemy.sanity) + ")");
+        pathAdventureEffects = [];
+        player = null;
+      });
+
+      // ---------------------------------------------------------------
+      // Combat result handoff
+      // ---------------------------------------------------------------
+      function returnFromCombat(result, runId, encounterId, nodeId) {
+        const url = new URL(window.location.href);
+        url.search = new URLSearchParams({ profile:selectedProfile.id, pathResult:result, pathNode:nodeId, runId, encounterId }).toString();
+        window.history.replaceState(null, "", url);
+        pathOpen();
+      }
+
+      test("Minion victory advances one node; replayed results are rejected", () => {
+        startRun(makeProfile("handoff"));
+        pathRun.effects.push({ id:"e1", attribute:"outgoingDamage", percentage:100 });
+        pathSelectNode("forest-guard");
+        const { runId, encounterId } = pathRun;
+        returnFromCombat("won", runId, encounterId, "forest-guard");
+        assert(gameState === "pathEncounterVictory" && pathRun.currentNodeId === "forest-guard", "advanced to encounter victory");
+        assert(adventureResult.enemyName === "Hollowclaw", "victory names the minion");
+        assert(pathRun.effects.length === 1, "adventure effects persist between encounters");
+        returnFromCombat("won", runId, encounterId, "forest-guard");
+        assert(!pathRun && gameState === "pathSelection" && pathRunNotice, "replay rejected");
+      });
+
+      test("Mismatched encounter results cannot advance a run", () => {
+        startRun(makeProfile("mismatch"));
+        pathSelectNode("forest-guard");
+        const { runId } = pathRun;
+        returnFromCombat("won", runId, "forged-encounter", "forest-guard");
+        assert(!pathRun && gameState === "pathSelection", "forged encounter rejected");
+      });
+
+      test("Combat loss ends the run without retry or completion credit", () => {
+        const profile = makeProfile("loss");
+        startRun(profile);
+        pathSelectNode("forest-guard");
+        returnFromCombat("lost", pathRun.runId, pathRun.encounterId, "forest-guard");
+        assert(!pathRun && gameState === "pathDefeat" && adventureResult.enemyName === "Hollowclaw", "defeat screen names the minion");
+        assert(selectedProfile.progression.territoryCompletions === 0, "no credit");
+        assert(!selectedProfile.paths.pendingAdventure && !selectedProfile.paths.activeAdventure, "no retry node");
+      });
+
+      test("Boss victory completes exactly one run and clears effects", () => {
+        startRun(makeProfile("bosswin"));
+        pathRun.effects.push({ id:"e2", attribute:"maximumSanity", percentage:200 });
+        pathRun.currentNodeId = "old-shrine";
+        pathRun.completedNodeIds.push("forest-guard", "old-shrine");
+        pathSelectNode("forest-boss");
+        const { runId, encounterId } = pathRun;
+        returnFromCombat("won", runId, encounterId, "forest-boss");
+        assert(gameState === "pathVictory" && pathRun.status === "completed", "victory screen");
+        assert(pathRun.effects.length === 0, "effects cleared");
+        assert(selectedProfile.progression.territoryCompletions === 1, "one completion");
+        assert(STARTING.every(id => isTerritoryUnlocked(selectedProfile, id)), "starting territories unlocked");
+        returnFromCombat("won", runId, encounterId, "forest-boss");
+        assert(selectedProfile.progression.territoryCompletions === 1, "replay does not duplicate");
+      });
+
+      test("End Run asks for confirmation; cancel keeps the run untouched", () => {
+        startRun(makeProfile("confirm"));
+        pathRun.effects.push({ id:"c1", attribute:"outgoingDamage", percentage:50 });
+        const runId = pathRun.runId;
+        assert(pathKeyEscape() && adventureConfirmOpen && adventureConfirmAction === "abandon", "Escape on map opens confirmation");
+        assert(pathKeyEscape() && !adventureConfirmOpen, "Escape cancels confirmation");
+        assert(pathRun && pathRun.runId === runId && pathRun.effects.length === 1 && gameState === "pathMap", "run untouched");
+        assert(requestAbandon() && confirmAdventureAction(), "confirm abandons");
+        assert(!pathRun && gameState === "mainMenu" && !adventureConfirmOpen, "returned to main menu");
+        assert(!requestAbandon(), "no confirmation without an active run");
+      });
+
+      test("Restart confirmation starts a fresh run in the same territory", () => {
+        startRun(makeProfile("confirmRestart"));
+        pathRun.effects.push({ id:"c2", attribute:"outgoingDamage", percentage:50 });
+        const runId = pathRun.runId;
+        assert(requestRestartAdventure() && adventureConfirmAction === "restart", "restart confirmation");
+        assert(confirmAdventureAction() && pathRun.runId !== runId && pathRun.effects.length === 0 &&
+          gameState === "pathMap", "fresh run");
+      });
+
+      test("Defeating Corrupted Wolf routes to the final story victory", () => {
+        const profile = makeProfile("finalStory");
+        for (const id of [...STARTING, "corruptedSpikyBeast", "corruptedBird"]) win(profile, id, "fs-" + id);
+        startRun(profile, "corruptedWolf");
+        pathRun.currentNodeId = "old-shrine";
+        pathRun.completedNodeIds.push("forest-guard", "old-shrine");
+        pathSelectNode("forest-boss");
+        returnFromCombat("won", pathRun.runId, pathRun.encounterId, "forest-boss");
+        assert(gameState === "pathVictory" && pathRun.bossId === "corruptedWolf" && pathRun.status === "completed", "final victory");
+        assert(selectedProfile.progression.defeatedBosses.includes("corruptedWolf") && selectedProfile.progression.storyCompleted, "final boss recorded, story complete");
+      });
+
+      test("Restart and fresh entry start with no previous effects", () => {
+        startRun(makeProfile("restart"));
+        pathRun.effects.push({ id:"e3", attribute:"outgoingDamage", percentage:200 });
+        const oldRunId = pathRun.runId;
+        assert(pathRestartRun(), "restart");
+        assert(pathRun.runId !== oldRunId && pathRun.effects.length === 0 &&
+          pathRun.territoryId === "corruptedBear" && pathRun.currentNodeId === "start", "fresh run, same territory");
+        assert(pathEndAdventure() && gameState === "mainMenu" && pathRun === null, "end adventure");
+        assert(!selectedProfile.paths.activeAdventure, "temporary state cleared");
+      });
+    } finally {
+      if (savedProfilesBackup === null) localStorage.removeItem(PROFILE_STORAGE_KEY);
+      else localStorage.setItem(PROFILE_STORAGE_KEY, savedProfilesBackup);
+      const url = new URL(window.location.href);
+      url.search = "";
+      window.history.replaceState(null, "", url);
+    }
+
+    document.getElementById("summary").textContent = failures === 0
+      ? `PASS: ${results.length} adventure tests`
+      : `FAIL: ${failures} of ${results.length} adventure tests failed`;
+    const pre = document.getElementById("results");
+    for (const [status, name] of results) {
+      const line = document.createElement("div");
+      line.className = status === "PASS" ? "pass" : "fail";
+      line.textContent = `${status}  ${name}`;
+      pre.appendChild(line);
+    }
+
+    // Async check: every path's minion portrait file actually loads.
+    Promise.all(PATH_BOSS_ROUTES.map(route => new Promise(resolve => {
+      const minion = getMinionDefinition(route.minionId);
+      const img = new Image();
+      img.onload = () => resolve(img.naturalWidth > 0 ? null : minion.portrait);
+      img.onerror = () => resolve(minion.portrait);
+      img.src = minion.portrait;
+    }))).then(missing => {
+      const broken = missing.filter(Boolean);
+      const name = "Every path's minion portrait file loads";
+      const line = document.createElement("div");
+      line.className = broken.length ? "fail" : "pass";
+      line.textContent = broken.length
+        ? `FAIL  ${name} -> missing: ${broken.join(", ")}`
+        : `PASS  ${name}`;
+      pre.appendChild(line);
+      if (broken.length) failures++;
+      const total = results.length + 1;
+      document.getElementById("summary").textContent = failures === 0
+        ? `PASS: ${total} adventure tests`
+        : `FAIL: ${failures} of ${total} adventure tests failed`;
+    });
+  </script>
+</body>
+</html>

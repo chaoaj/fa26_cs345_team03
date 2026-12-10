@@ -151,6 +151,10 @@ function draw() {
       pathDrawEncounter();
       break;
 
+    case "pathEventResult":
+      pathDrawEventResult();
+      break;
+
     case "pathEncounterVictory":
       pathDrawEncounterVictory();
       break;
@@ -179,10 +183,13 @@ function draw() {
 // =====================================================
 
 function keyPressed() {
-  // Profile creation input takes priority.
+  // The adventure confirmation modal blocks other input; Escape cancels it.
   if (adventureConfirmOpen) {
+    if (keyCode === ESCAPE) cancelAdventureConfirmation();
     return false;
   }
+
+  // Profile creation input takes priority.
 
   if (
     gameState === "profileSelection" &&
@@ -254,40 +261,20 @@ function keyPressed() {
     return false;
   }
 
-  // if (
-  //   gameState === "pathMap" ||
-  //   gameState === "pathSelection" ||
-  //   gameState === "pathEncounter" ||
-  //   gameState === "pathVictory"
-  // ) {
-  //   if (gameState === "pathEncounter") {
-  //     pathCancelEncounter();
-  //   } else {
-  //     gameState = "mainMenu";
-  //   }
-  //   return false;
-  // }
-  // Prevent keyboard navigation while the confirmation modal is open.
-  if (adventureConfirmOpen) {
-    return false;
-  }
-
-  // Active adventures require confirmation before abandoning.
+  // Adventure screens: Escape backs out. Event previews and results never
+  // end the run; leaving the map asks for confirmation first.
   if (
-    gameState === "pathMap" ||
-    gameState === "pathSelection" ||
-    gameState === "pathEncounter"
+    keyCode === ESCAPE && (
+      gameState === "pathMap" ||
+      gameState === "pathSelection" ||
+      gameState === "pathEncounter" ||
+      gameState === "pathEventResult" ||
+      gameState === "pathEncounterVictory" ||
+      gameState === "pathVictory" ||
+      gameState === "pathDefeat"
+    )
   ) {
-    requestAbandon();
-    return false;
-  }
-
-  // Victory or defeat screens return to the main menu.
-  if (
-    gameState === "pathVictory" ||
-    gameState === "pathDefeat"
-  ) {
-    gameState = "mainMenu";
+    pathKeyEscape();
     return false;
   }
 
@@ -322,6 +309,7 @@ function mousePressed() {
     case "pathMap":
     case "pathSelection":
     case "pathEncounter":
+    case "pathEventResult":
     case "pathEncounterVictory":
     case "pathVictory":
     case "pathDefeat":

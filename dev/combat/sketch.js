@@ -80,8 +80,16 @@ let bossCombatDiscard = [];
 let bossEnergyDeck = [];
 let bossEnergyDiscard = [];
 let battleLog = [];
+let pathRunId = null;
+let pathEncounterId = null;
+let pathAdventureEffects = [];
+let pathMinionCorruption = null;
+let pathDeckSnapshot = null;
+let pathCombatResultSubmitted = false;
+let pathHandoffRejected = false;
 
 let combatActionToken = 0;
+let combatOutcome = null; // "won" or "lost", set once by finishCombat()
 
 function preload() {
   preloadBossBackgrounds();
@@ -90,6 +98,15 @@ function preload() {
 function setup() {
 
   const params = new URLSearchParams(window.location.search);
+  pathRunId = params.get("runId");
+  pathEncounterId = params.get("encounterId");
+  try {
+    const encodedEffects = params.get("effects");
+    pathAdventureEffects = encodedEffects ? JSON.parse(encodedEffects) : [];
+    if (!Array.isArray(pathAdventureEffects)) pathAdventureEffects = [];
+  } catch (_) {
+    pathAdventureEffects = [];
+  }
   const pathBossParam = params.get("pathBoss");
   const bossId = params.get("boss") ||
     (pathBossParam === "forest-boss" ? "corruptedBear" : null);
@@ -167,7 +184,11 @@ function setup() {
   restartButton = new Button("Restart Battle", null, "restart", 20, 45);
   restartButton.w = 160;
 
-  loadProfileFromUrl();
+  if (loadProfileFromUrl() === false) {
+    pathHandoffRejected = true;
+    noLoop(); // stale handoff: the page is already redirecting
+    return;
+  }
   setupTutorial();
 
   if (wantsTutorial()) {
@@ -186,6 +207,50 @@ function loadProfileFromUrl() {
     selectedProfile = profiles.find(p => p && p.id === profileId) ?? null;
   }
 
+  const pathNodeId = pathBossNodeId || pathCombatNodeId;
+  if (pathNodeId) {
+    const pending = selectedProfile &&
+      selectedProfile.paths &&
+      selectedProfile.paths.pendingAdventure;
+    if (!selectedProfile || !pending ||
+        pending.runId !== pathRunId ||
+        pending.encounterId !== pathEncounterId ||
+        pending.pendingNodeId !== pathNodeId ||
+        pending.status !== "active" ||
+        pending.profileId !== selectedProfile.id ||
+        pending.classId !== params.get("class") ||
+        pending.territoryId !== params.get("territory") ||
+        (pathBossNodeId && pending.bossId !== params.get("boss")) ||
+        pending.deckSnapshot?.id !== params.get("deckId") ||
+        JSON.stringify(pending.effects) !== JSON.stringify(pathAdventureEffects)) {
+      return rejectStaleAdventure();
+    }
+    pathDeckSnapshot = pending.deckSnapshot;
+    const minionSpec = pathCombatEnemies[0];
+    if (!pathBossNodeId) {
+      const expectedMinion = getMinionDefinition &&
+        getMinionDefinition(
+          MINION_CATALOG.find(minion => minion.bossId === pending.bossId)?.id
+        );
+      if (!expectedMinion ||
+          !minionSpec ||
+          typeof minionSpec !== "object" ||
+          minionSpec.id !== expectedMinion.id ||
+          minionSpec.name !== expectedMinion.name ||
+          minionSpec.bossId !== expectedMinion.bossId ||
+          minionSpec.maxSanity !== 150 ||
+          ![0.25,0.5,0.75].includes(minionSpec.damageMultiplier) ||
+          minionSpec.damageMultiplier !== pending.minionCorruption) {
+        return rejectStaleAdventure();
+      }
+    }
+    pathMinionCorruption = minionSpec &&
+      typeof minionSpec === "object" &&
+      Number.isFinite(minionSpec.damageMultiplier)
+      ? minionSpec.damageMultiplier
+      : null;
+  }
+
   const menuLink = document.getElementById("mainMenuLink");
   if (!menuLink) return;
 
@@ -194,10 +259,11 @@ function loadProfileFromUrl() {
     menuParams.set("profile", selectedProfile.id);
   }
 
-  const pathNodeId = pathBossNodeId || pathCombatNodeId;
   if (pathNodeId) {
     menuParams.set("pathResult", "abandoned");
     menuParams.set("pathNode", pathNodeId);
+    if (pathRunId) menuParams.set("runId", pathRunId);
+    if (pathEncounterId) menuParams.set("encounterId", pathEncounterId);
     menuLink.textContent = "Run from Battle";
   } else {
     menuLink.textContent = "Main Menu";
@@ -205,6 +271,21 @@ function loadProfileFromUrl() {
 
   const query = menuParams.toString();
   menuLink.href = "../index.html" + (query ? "?" + query : "");
+}
+
+// A stale, replayed or altered adventure handoff never starts a fight and
+// never reports a result. Send the player back to the main application.
+function rejectStaleAdventure() {
+  console.warn("Rejected stale or mismatched adventure encounter.");
+  const params = new URLSearchParams();
+  if (selectedProfile) params.set("profile", selectedProfile.id);
+  const query = params.toString();
+  window.location.replace("../index.html" + (query ? "?" + query : ""));
+  return false;
+}
+
+function isAdventureCombat() {
+  return Boolean(pathCombatNodeId || pathBossNodeId);
 }
 
 function getActiveClassId() {
@@ -215,10 +296,19 @@ function getActiveClassId() {
   return "bear";
 }
 
+function getPathAdventureEffectTotals(effects = pathAdventureEffects) {
+  return getAdventureEffectTotals(effects);
+}
+
+function getPathAdventureMultiplier(attribute, effects = pathAdventureEffects) {
+  return getAdventureMultiplier(attribute, effects);
+}
+
 // Set everything up for a fresh battle (also used by Restart Battle)
 function startBattle() {
   pathCombatEnemyIndex = 0;
   combatActionToken++;
+  combatOutcome = null;
   if (pathCombatNodeId) {
     enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
   } else if (activeBoss) {
@@ -231,15 +321,10 @@ function startBattle() {
   classInfo = getClass(activeClassId);
   player = classInfo ? createCharacter(activeClassId) : null;
   if (player && (pathCombatNodeId || pathBossNodeId)) {
-    const modifiers = getPathSanityModifiers();
-    player.maxSanity = Math.max(
-      1,
-      (player.maxSanity ?? MAX_SANITY) + modifiers.maxSanityBonus
-    );
-    player.sanity = Math.max(
-      0,
-      Math.min(player.maxSanity, player.sanity + modifiers.startingSanity)
-    );
+    const maximumMultiplier = getPathAdventureMultiplier("maximumSanity");
+    const baseSanity = player.maxSanity ?? MAX_SANITY;
+    player.maxSanity = Math.max(1, Math.round(baseSanity * maximumMultiplier));
+    player.sanity = player.maxSanity;
   }
 
   if (tutorialMode) {
@@ -299,10 +384,11 @@ function createPathCombatEnemy(spec) {
     const minion = createBossEnemy(
       bossProfile,
       enemySpec.name,
-      enemySpec.maxSanity ?? 100
+      enemySpec.maxSanity ?? 150
     );
     minion.isPathMinion = true;
-    minion.damageMultiplier = enemySpec.damageMultiplier ?? 0.65;
+    minion.damageMultiplier = enemySpec.damageMultiplier ??
+      enemySpec.corruptionEffectiveness ?? 0.25;
     return minion;
   }
 
@@ -319,9 +405,9 @@ function createPathCombatEnemy(spec) {
 
   if (activeMinion) {
     combatEnemy.name = activeMinion.name;
-    combatEnemy.maxSanity = activeMinion.maxSanity;
-    combatEnemy.sanity = activeMinion.maxSanity;
-    combatEnemy.displaySanity = activeMinion.maxSanity;
+    combatEnemy.maxSanity = 150;
+    combatEnemy.sanity = 150;
+    combatEnemy.displaySanity = 150;
     combatEnemy.img = getCardImage(activeMinion.portrait);
   }
 
@@ -394,6 +480,9 @@ function getBattleDeck() {
   if (tutorialMode) {
     // reversed, because cards are drawn from the END of the deck (deck.pop())
     return { classId: "bear", cards: [...TUTORIAL_DECK].reverse() };
+  }
+  if (pathDeckSnapshot) {
+    return pathDeckSnapshot;
   }
   try {
     const equipped = getEquippedDeck();
@@ -489,6 +578,7 @@ function shakeScreen(amount) {
 }
 
 function draw() {
+  if (pathHandoffRejected) return; // redirecting away from a stale encounter
   // Boss music is reserved for actual boss encounters.
   // Minions and regular encounters use adventure music.
   const musicBossId =
@@ -586,7 +676,7 @@ function draw() {
     text(gameOverMessage, 20, 25);
     pop();
 
-    if (!tutorialMode) restartButton.draw(true);
+    if (!tutorialMode && !isAdventureCombat()) restartButton.draw(true);
     if (
       (pathCombatNodeId || pathBossNodeId) &&
       (enemy.sanity <= 0 || player.sanity <= 0)
@@ -723,6 +813,8 @@ function useCardAbility(card) {
 
   const sanityBefore = enemy.sanity;
   const playerSanityBefore = player.sanity;
+  // Adventure damage, healing and armor modifiers are applied inside the
+  // shared ability helpers (bearAttack, healBear, gainBearArmor), once.
   if (activeClassId === "bunny") {
     ability(player, enemy, getBunnyContext(card));
     player.combo = (player.combo ?? 0) + 1;
@@ -920,11 +1012,24 @@ function performBossTurn() {
         const sanityBefore = player.sanity;
         const bossSanityBefore = enemy.sanity;
         combatAbility(enemy, player);
+        if (enemy.isPathMinion && enemy.sanity > bossSanityBefore) {
+          const healing = enemy.sanity - bossSanityBefore;
+          const corruption = Number.isFinite(enemy.damageMultiplier)
+            ? enemy.damageMultiplier
+            : enemy.corruptionEffectiveness ?? 0.25;
+          enemy.sanity = bossSanityBefore +
+            Math.round(healing * corruption);
+        }
         syncPlayerBar();
+        playerSanity.hitTimer =
+          player.sanity < sanityBefore ? FLASH_FRAMES : playerSanity.hitTimer;
 
         let damage = sanityBefore - player.sanity;
         if (enemy.isPathMinion && damage > 0) {
-          const minionDamage = Math.ceil(damage * enemy.damageMultiplier);
+          const corruption = Number.isFinite(enemy.damageMultiplier)
+            ? enemy.damageMultiplier
+            : enemy.corruptionEffectiveness ?? 0.25;
+          const minionDamage = Math.ceil(damage * corruption);
           player.sanity = Math.min(
             sanityBefore,
             player.sanity + damage - minionDamage
@@ -953,7 +1058,10 @@ function performBossTurn() {
 function enemyHeal() {
   effects.push(new HealBurst(enemy, () => {
     const before = enemy.sanity;
-    enemy.heal(HEAL_AMOUNT);
+    const corruption = enemy.isPathMinion
+      ? (enemy.damageMultiplier ?? enemy.corruptionEffectiveness ?? 0.25)
+      : 1;
+    enemy.heal(Math.round(HEAL_AMOUNT * corruption));
     logEvent("Enemy healed: " + (enemy.sanity - before), ENEMY_LOG_COLOR);
     endTurn();
   }));
@@ -971,6 +1079,12 @@ function tickBleed(target) {
 
 // End of a round (after the enemy acts): status effects deal damage,
 // then round-based class effects reset
+// Path minions' periodic damage is rescaled by their corruption in endTurn(),
+// so raw end-of-round damage alone must not end a minion battle here.
+function playerDefeatedThisRound() {
+  return Boolean(gameOverMessage) || (player.sanity <= 0 && !enemy.isPathMinion);
+}
+
 function endRound() {
   const enemyBefore = enemy.sanity;
   const playerBefore = player.sanity;
@@ -1007,7 +1121,7 @@ function endRound() {
   tickBleed(player);
 
   // Stop immediately if the player died.
-  if (gameOverMessage || player.sanity <= 0) {
+  if (playerDefeatedThisRound()) {
     finishCombat("lost");
     return;
   }
@@ -1016,7 +1130,7 @@ function endRound() {
   if (activeClassId === "bunny") {
     bunnyEndRound(player, enemy);
 
-    if (gameOverMessage || player.sanity <= 0) {
+    if (playerDefeatedThisRound()) {
       finishCombat("lost");
       return;
     }
@@ -1027,7 +1141,7 @@ function endRound() {
   if (activeClassId === "wolf") {
     wolfEndRound(player);
 
-    if (gameOverMessage || player.sanity <= 0) {
+    if (playerDefeatedThisRound()) {
       finishCombat("lost");
       return;
     }
@@ -1037,7 +1151,7 @@ function endRound() {
   if (activeBoss && activeBoss.endPlayerTurn) {
     activeBoss.endPlayerTurn(enemy, player);
 
-    if (gameOverMessage || player.sanity <= 0) {
+    if (playerDefeatedThisRound()) {
       finishCombat("lost");
       return;
     }
@@ -1048,7 +1162,7 @@ function endRound() {
   if (activeBoss && activeBoss.endTurn) {
     activeBoss.endTurn(enemy, player);
 
-    if (gameOverMessage || player.sanity <= 0) {
+    if (playerDefeatedThisRound()) {
       finishCombat("lost");
       return;
     }
@@ -1059,7 +1173,7 @@ function endRound() {
   if (activeBoss && activeBoss.beginPlayerTurn) {
     activeBoss.beginPlayerTurn(enemy, player);
 
-    if (gameOverMessage || player.sanity <= 0) {
+    if (playerDefeatedThisRound()) {
       finishCombat("lost");
       return;
     }
@@ -1141,7 +1255,29 @@ function endTurn() {
   const enemyJustActed = currentTurn === "enemy";
 
   if (enemyJustActed) {
+    const playerSanityBeforeRound = player.sanity;
+    const enemySanityBeforeRound = enemy.sanity;
     endRound();
+    if (enemy.isPathMinion) {
+      // Incomplete Corruption scales only the minion's own periodic damage
+      // to the player and the minion's own healing. Player healing and
+      // player-applied damage to the minion are never scaled.
+      const corruption = enemy.damageMultiplier ??
+        enemy.corruptionEffectiveness ?? 0.25;
+      const playerLoss = playerSanityBeforeRound - player.sanity;
+      if (playerLoss > 0) {
+        player.sanity = Math.max(
+          0,
+          playerSanityBeforeRound - Math.ceil(playerLoss * corruption)
+        );
+      }
+      const minionGain = enemy.sanity - enemySanityBeforeRound;
+      if (minionGain > 0) {
+        enemy.sanity = enemySanityBeforeRound +
+          Math.round(minionGain * corruption);
+      }
+      syncPlayerBar();
+    }
 
     // The player has lost the entire adventure.
     if (player.sanity <= 0) {
@@ -1208,9 +1344,18 @@ function finishCombat(outcome) {
   combatActionToken++;
 
   if (outcome === "won") {
-    gameOverMessage = "Victory!";
+    combatOutcome = "won";
+    gameOverMessage = pathBossNodeId
+      ? "Boss defeated! You win."
+      : pathCombatNodeId
+        ? "The encounter is defeated! You win."
+        : activeBoss
+          ? activeBoss.definition.name + " was defeated! You win."
+          : "Enemy went insane! You win.";
+    tutorialEvent("win");
   } else {
-    gameOverMessage = "Defeat!";
+    combatOutcome = "lost";
+    gameOverMessage = "You lost your mind... The adventure has ended.";
   }
 
   // Stop ongoing combat actions.
@@ -1235,23 +1380,19 @@ function drawPathReturnButton() {
 }
 
 function returnToPathAfterCombat() {
+  if (pathCombatResultSubmitted) return;
+  pathCombatResultSubmitted = true;
+  const result = combatOutcome === "won" ? "won" : "lost";
   const params = new URLSearchParams();
-
-  if (gameOverMessage === "Defeat!") {
-    params.set("pathResult", "lost");
-  } else {
-    params.set("pathResult", "won");
-  }
-
-  if (pathCombatNodeId) {
-    params.set("pathNode", pathCombatNodeId);
-  }
-
+  params.set("pathResult", result);
+  params.set("pathNode", pathBossNodeId || pathCombatNodeId);
+  if (pathRunId) params.set("runId", pathRunId);
+  if (pathEncounterId) params.set("encounterId", pathEncounterId);
   if (selectedProfile && selectedProfile.id) {
     params.set("profile", selectedProfile.id);
   }
 
-  window.location.href = `../../index.html?${params.toString()}`;
+  window.location.href = "../index.html?" + params.toString();
 }
 
 function drawTurnText() {
@@ -1294,7 +1435,8 @@ function mousePressed() {
   }
 
   if (tutorialMousePressed()) return;
-  if (gameOverMessage && !tutorialMode && restartButton.contains(mouseX, mouseY)) {
+  if (gameOverMessage && !tutorialMode && !isAdventureCombat() &&
+      restartButton.contains(mouseX, mouseY)) {
     startBattle();
     return;
   }
@@ -1681,7 +1823,8 @@ function getCursorMode() {
     if (b.contains(mouseX, mouseY) && canUseButtons()) return "hover";
   }
 
-  if (gameOverMessage && !tutorialMode && restartButton.contains(mouseX, mouseY)) return "hover";
+  if (gameOverMessage && !tutorialMode && !isAdventureCombat() &&
+      restartButton.contains(mouseX, mouseY)) return "hover";
 
   return "normal";
 }
@@ -1942,6 +2085,41 @@ function drawStatusPanels() {
   const nerfs = getNerfRows();
   if (nerfs.length > 0) {
     const box = drawStatusBox("ENEMY NERFS", nerfs, x, top, NERF_COLOR);
+    x += box.w + 8;
+    bottom = max(bottom, top + box.h);
+  }
+
+  if (pathMinionCorruption !== null) {
+    const box = drawStatusBox(
+      "INCOMPLETE CORRUPTION",
+      [{
+        title: Math.round(pathMinionCorruption * 100) + "% effectiveness",
+        detail: "Damage, healing and periodic effects"
+      }],
+      x,
+      top,
+      [210, 145, 255]
+    );
+    x += box.w + 8;
+    bottom = max(bottom, top + box.h);
+  }
+
+  const adventureTotals = getPathAdventureEffectTotals();
+  const adventureRows = Object.entries(adventureTotals)
+    .filter(([, percentage]) => percentage !== 0)
+    .map(([attribute, percentage]) => ({
+      title: attribute.replace(/([A-Z])/g, " $1").replace(/^./, letter =>
+        letter.toUpperCase()),
+      detail: (percentage > 0 ? "+" : "") + percentage + "%"
+    }));
+  if (adventureRows.length > 0) {
+    const box = drawStatusBox(
+      "ADVENTURE EFFECTS",
+      adventureRows,
+      x,
+      top,
+      [255, 208, 113]
+    );
     bottom = max(bottom, top + box.h);
   }
 

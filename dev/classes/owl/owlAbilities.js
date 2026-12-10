@@ -3,12 +3,13 @@ function owlGain(p,n) { p.insight=(p.insight??0)+n; }
 function owlHit(p,t,n,cost) {
   const insight=p.insight??0;
   const eligible=cost>=4 || (cost===3 && insight<=100);
+  let bonus=0;
   if(eligible) {
-    n=Math.floor(n*(1+insight/100));
+    bonus=insight; // percentage bonus, added to other damage percentages
     if(p.preserveInsight) p.preserveInsight=false;
     else p.insight=0;
   }
-  return bearAttack(p,t,n);
+  return bearAttack(p,t,n,bonus);
 }
 
 function owlRazorFeathers(p,t,c={combo:0,overcharge:0}) {
