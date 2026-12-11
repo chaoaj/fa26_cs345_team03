@@ -1333,8 +1333,8 @@ function pathOpenSettings() {
         pathEndAdventure();
         alert("Unable to restart the adventure.");
       }
-    },
-    end: () => pathEndAdventure()
+    }
+    // No "End Adventure": a run only ends when the player dies.
   });
 
   return true;

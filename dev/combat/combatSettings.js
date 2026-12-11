@@ -86,9 +86,9 @@ const CombatSettings = (() => {
       return;
     }
 
+    // No "End Adventure": a run only ends when the player dies.
     SettingsScreen.open({
-      restart: () => leaveAdventure("restart"),
-      end: () => leaveAdventure("end")
+      restart: () => leaveAdventure("restart")
     });
   }
 
