@@ -451,7 +451,9 @@
         assert(adventureResult.enemyName === "Hollowclaw", "victory names the minion");
         assert(pathRun.effects.length === 1, "adventure effects persist between encounters");
         returnFromCombat("won", runId, encounterId, "forest-guard");
-        assert(!pathRun && gameState === "pathSelection" && pathRunNotice, "replay rejected");
+        assert(pathRunNotice && pathRun && pathRun.currentNodeId === "forest-guard" &&
+          pathRun.completedNodeIds.filter(id => id === "forest-guard").length === 1 &&
+          gameState === "pathMap", "replay rejected; the run is kept without advancing again");
       });
 
       test("Mismatched encounter results cannot advance a run", () => {
@@ -459,7 +461,9 @@
         pathSelectNode("forest-guard");
         const { runId } = pathRun;
         returnFromCombat("won", runId, "forged-encounter", "forest-guard");
-        assert(!pathRun && gameState === "pathSelection", "forged encounter rejected");
+        assert(pathRun && pathRun.currentNodeId === "start" && gameState === "pathMap" && pathRunNotice,
+          "forged encounter rejected; run kept at the start");
+        assert(!pathRun.completedNodeIds.includes("forest-guard"), "forged result did not complete the node");
       });
 
       test("Combat loss ends the run without retry or completion credit", () => {
@@ -489,16 +493,52 @@
         assert(selectedProfile.progression.territoryCompletions === 1, "replay does not duplicate");
       });
 
-      test("End Run asks for confirmation; cancel keeps the run untouched", () => {
-        startRun(makeProfile("confirm"));
+      test("Main Menu from the path keeps the run; returning resumes it", () => {
+        startRun(makeProfile("leaveKeep"));
         pathRun.effects.push({ id:"c1", attribute:"outgoingDamage", percentage:50 });
+        pathRun.completedNodeIds.push("moonwell");
+        pathRun.currentNodeId = "moonwell";
+        pathRun.eventOffers["withered-grove"] = { ...pathGenerateEvent(0, 0), nodeId:"withered-grove" };
         const runId = pathRun.runId;
-        assert(pathKeyEscape() && adventureConfirmOpen && adventureConfirmAction === "abandon", "Escape on map opens confirmation");
-        assert(pathKeyEscape() && !adventureConfirmOpen, "Escape cancels confirmation");
-        assert(pathRun && pathRun.runId === runId && pathRun.effects.length === 1 && gameState === "pathMap", "run untouched");
-        assert(requestAbandon() && confirmAdventureAction(), "confirm abandons");
-        assert(!pathRun && gameState === "mainMenu" && !adventureConfirmOpen, "returned to main menu");
-        assert(!requestAbandon(), "no confirmation without an active run");
+        const offerId = pathRun.eventOffers["withered-grove"].id;
+        mouseX = 80; mouseY = 40;   // MAIN MENU button on the map
+        pathMousePressed();
+        assert(gameState === "mainMenu" && !adventureConfirmOpen, "went to the main menu without a prompt");
+        assert(selectedProfile.paths.activeAdventure && selectedProfile.paths.activeAdventure.runId === runId, "run saved");
+        pathRun = null;             // the main menu can be visited for any length of time
+        pathOpen();
+        assert(gameState === "pathMap" && pathRun && pathRun.runId === runId, "same run resumed");
+        assert(pathRun.currentNodeId === "moonwell" && pathRun.effects.length === 1, "position and effects kept");
+        assert(pathRun.eventOffers["withered-grove"].id === offerId, "event offers kept");
+        assert(pathKeyEscape() && gameState === "mainMenu", "Escape on the map also keeps the run");
+        loadProfiles();
+        selectedProfile = profiles.find(profile => profile.id === "leaveKeep");
+        pathOpen();
+        assert(pathRun && pathRun.runId === runId, "resumed after reloading saved profiles");
+      });
+
+      test("Fleeing a battle returns to the map with the run kept", () => {
+        startRun(makeProfile("flee"));
+        pathRun.effects.push({ id:"f1", attribute:"maximumSanity", percentage:100 });
+        pathSelectNode("forest-guard");
+        const { runId, encounterId } = pathRun;
+        returnFromCombat("abandoned", runId, encounterId, "forest-guard");
+        assert(gameState === "pathMap" && pathRun && pathRun.runId === runId, "run kept");
+        assert(pathRun.currentNodeId === "start" && pathRun.effects.length === 1, "encounter unresolved, effects kept");
+        assert(pathRun.encounterId === null && !selectedProfile.paths.pendingAdventure, "old encounter invalidated");
+        returnFromCombat("won", runId, encounterId, "forest-guard");
+        assert(pathRun.currentNodeId === "start" && !pathRun.completedNodeIds.includes("forest-guard"),
+          "a stale win from the fled battle cannot advance the run");
+        assert(pathSelectNode("forest-guard"), "the encounter can be fought again");
+      });
+
+      test("Only death ends the run", () => {
+        startRun(makeProfile("deathOnly"));
+        pathSelectNode("forest-guard");
+        returnFromCombat("lost", pathRun.runId, pathRun.encounterId, "forest-guard");
+        assert(!pathRun && gameState === "pathDefeat" && !selectedProfile.paths.activeAdventure, "loss ends the run");
+        pathOpen();
+        assert(!pathRun && gameState === "pathSelection", "nothing to resume after death");
       });
 
       test("Restart confirmation starts a fresh run in the same territory", () => {
@@ -545,6 +585,162 @@
         assert(pathEndAdventure() && gameState === "mainMenu" && pathRun === null, "end adventure");
         assert(!selectedProfile.paths.activeAdventure, "temporary state cleared");
       });
+
+      // ---------------------------------------------------------------
+      // Remaining acceptance criteria
+      // ---------------------------------------------------------------
+      test("Any class can play an unlocked territory; one class completes all seven", () => {
+        const profile = makeProfile("anyClass", "wolf");
+        ORDER.forEach((id, i) => {
+          for (const classId of ["bear","owl","bunny","wolf"]) {
+            startRun(profile, id, classId);
+            assert(pathRun.classId === classId && pathRun.territoryId === id, classId + " can enter " + id);
+          }
+          pathClearTemporaryRun();
+          assert(win(profile, id, "wolf-only-" + i, "wolf"), "Wolf class defeats " + id);
+        });
+        assert(profile.progression.storyCompleted && profile.progression.defeatedBosses.length === 7,
+          "a single class completed all seven territories");
+      });
+
+      test("Minions start at 150 Sanity whatever the player's Sanity modifiers", () => {
+        startRun(makeProfile("minion150"));
+        pathRun.effects.push({ id:"m1", attribute:"maximumSanity", percentage:200 },
+                             { id:"m2", attribute:"maximumSanity", percentage:-25 });
+        pathSelectNode("forest-guard");
+        const enemies = JSON.parse(new URL(navigations[0], "http://x/").searchParams.get("enemies"));
+        assert(enemies[0].maxSanity === 150, "minion Sanity independent of player modifiers");
+      });
+
+      // Minimal p5 stand-ins so the real map and event screens can be drawn here.
+      const drawnText = [];
+      function stubP5() {
+        const noop = () => {};
+        for (const name of ["push","pop","textFont","textAlign","noStroke","fill","textStyle","textSize",
+                            "stroke","strokeWeight","line","rect","cursor","image","background"]) {
+          window[name] = noop;
+        }
+        window.text = value => drawnText.push(String(value));
+        window.color = () => ({});
+        Object.assign(window, { width:1000, height:650, CENTER:"center", LEFT:"left", BOLD:"bold", NORMAL:"normal", ARROW:"arrow" });
+        drawnText.length = 0;
+      }
+
+      test("Forced RNG gives each minion multiplier; rendering and reopening never reroll", () => {
+        stubP5();
+        for (const [roll, expected] of [[0, 0.25], [0.5, 0.5], [0.9, 0.75]]) {
+          startRun(makeProfile("roll" + expected));
+          pathRandom = fixedRandom([roll]);
+          pathSelectNode("forest-guard");
+          pathRandom = () => { throw new Error("rerolled"); };
+          for (let i = 0; i < 5; i++) { pathDrawMap(); pathPersistRun(); }
+          const saved = selectedProfile.paths.pendingAdventure;
+          assert(pathRun.minionCorruption === expected && saved.minionCorruption === expected, "kept " + expected);
+          assert(pathNormalizeRun(saved).minionCorruption === expected, "reloaded run keeps " + expected);
+          pathRandom = Math.random;
+        }
+        startRun(makeProfile("offerRender"));
+        pathSelectNode("moonwell");
+        const offer = JSON.stringify(pathEventOffer);
+        pathRandom = () => { throw new Error("offer regenerated"); };
+        for (let i = 0; i < 5; i++) pathDrawEncounter();
+        pathRandom = Math.random;
+        assert(JSON.stringify(pathRun.eventOffers.moonwell) === offer && pathRun.effects.length === 0,
+          "rendering the event changes nothing");
+      });
+
+      test("Event screen shows category, exact terms, odds and the defeat warning", () => {
+        stubP5();
+        for (const [categoryRoll, label, warning] of [[0, "Ordinary offer", false], [0.5, "Dangerous offer", true]]) {
+          startRun(makeProfile("screen" + label));
+          pathSelectNode("moonwell");
+          pathRun.eventOffers.moonwell = { ...pathGenerateEvent(categoryRoll, 0.3), nodeId:"moonwell" };
+          drawnText.length = 0;
+          pathDrawEncounter();
+          const all = drawnText.join("\n");
+          const magnitude = label.startsWith("Ordinary") ? 100 : 200;
+          assert(all.includes(label), label + " shown");
+          assert(all.includes(`+${magnitude}% or -25% Outgoing Damage`), "attribute and magnitudes shown");
+          assert(all.includes(warning ? "35% chance: -25%" : "40% chance: -25%") && all.includes("60% chance"), "odds shown");
+          assert(all.includes("instant defeat") === warning && all.includes("WARNING") === warning, "defeat warning only when dangerous");
+        }
+      });
+
+      test("Locked territories show their prerequisite on the selection screen", () => {
+        stubP5();
+        const profile = makeProfile("lockedScreen");
+        profiles = [profile];
+        selectedProfile = profile;
+        pathClearTemporaryRun();
+        drawnText.length = 0;
+        pathDrawBossSelection();
+        const all = drawnText.join("\n");
+        assert(all.includes(getTerritoryPrerequisite(profile, "corruptedOwl")), "prerequisite text drawn");
+        assert(!all.includes("The Fallen Watcher"), "locked boss name hidden");
+      });
+
+      test("A boss beaten in a past run is named on every later run", () => {
+        stubP5();
+        const profile = makeProfile("revealLater");
+        startRun(profile, "corruptedBear");
+        drawnText.length = 0;
+        pathDrawMap();
+        assert(!drawnText.join("\n").includes("THE RUINED GUARDIAN") && pathBossDisplayName(PATH_BOSS_ROUTES[0]) === "???",
+          "hidden before the first victory");
+        pathClearTemporaryRun();
+        win(profile, "corruptedBear", "reveal-win");
+        for (let run = 0; run < 3; run++) {
+          startRun(profile, "corruptedBear");
+          drawnText.length = 0;
+          pathDrawMap();
+          assert(drawnText.join("\n").includes("THE RUINED GUARDIAN"), "named on the map, run " + run);
+          drawnText.length = 0;
+          pathRun = null;
+          pathDrawBossSelection();
+          assert(drawnText.join("\n").includes("Boss: The Ruined Guardian"), "named on territory selection, run " + run);
+        }
+        assert(pathBossDisplayName(PATH_BOSS_ROUTES[1]) === "???", "unbeaten bosses stay hidden");
+      });
+
+      test("Each attribute supports +100%, +200% and -25% outcomes", () => {
+        PATH_ATTRIBUTES.forEach((attribute, index) => {
+          const attributeRoll = (index + 0.5) / PATH_ATTRIBUTES.length;
+          for (const [categoryRoll, outcomeRoll, expected] of [[0, 0, 100], [0.5, 0, 200], [0, 0.7, -25], [0.5, 0.7, -25]]) {
+            startRun(makeProfile("attr-" + attribute + expected + categoryRoll));
+            pathSelectNode("moonwell");
+            pathRun.eventOffers.moonwell = { ...pathGenerateEvent(categoryRoll, attributeRoll), nodeId:"moonwell" };
+            pathAcceptEventOffer(outcomeRoll);
+            const effect = pathRun.effects[0];
+            assert(effect.attribute === attribute && effect.percentage === expected,
+              `${attribute}: expected ${expected}, got ${effect.attribute} ${effect.percentage}`);
+            assert(effect.id && effect.resolutionId && effect.source === "moonwell", "effect keeps its resolution and source identity");
+          }
+        });
+      });
+
+      test("Map and combat calculate identical effect totals", () => {
+        const effects = [
+          { attribute:"maximumSanity", percentage:200 }, { attribute:"maximumSanity", percentage:-25 },
+          { attribute:"outgoingDamage", percentage:100 }, { attribute:"armorGeneration", percentage:-25 },
+          { attribute:"healingEffectiveness", percentage:200 }, { attribute:"bogus", percentage:999 }
+        ];
+        assert(JSON.stringify(pathGetEffectTotals(effects)) === JSON.stringify(getAdventureEffectTotals(effects)), "totals agree");
+        for (const attribute of PATH_ATTRIBUTES) {
+          assert(pathGetEffectiveMultipliers(effects)[attribute] === getAdventureMultiplier(attribute, effects), attribute + " multiplier agrees");
+        }
+      });
+
+      test("Abandoning keeps earned unlocks and clears temporary effects", () => {
+        const profile = makeProfile("abandonKeep");
+        win(profile, "corruptedBear", "abandon-earlier");
+        startRun(profile, "corruptedOwl");
+        pathRun.effects.push({ id:"a1", attribute:"outgoingDamage", percentage:200 });
+        assert(requestAbandon() && confirmAdventureAction(), "abandoned");
+        assert(!pathRun && !profile.paths.activeAdventure && !profile.paths.pendingAdventure, "temporary state cleared");
+        assert(isTerritoryUnlocked(profile, "corruptedOwl") && profile.progression.defeatedBosses.includes("corruptedBear"), "unlocks kept");
+        startRun(profile, "corruptedOwl");
+        assert(pathRun.effects.length === 0, "next entry starts clean");
+      });
     } finally {
       if (savedProfilesBackup === null) localStorage.removeItem(PROFILE_STORAGE_KEY);
       else localStorage.setItem(PROFILE_STORAGE_KEY, savedProfilesBackup);
@@ -564,28 +760,128 @@
       pre.appendChild(line);
     }
 
-    // Async check: every path's minion portrait file actually loads.
-    Promise.all(PATH_BOSS_ROUTES.map(route => new Promise(resolve => {
-      const minion = getMinionDefinition(route.minionId);
-      const img = new Image();
-      img.onload = () => resolve(img.naturalWidth > 0 ? null : minion.portrait);
-      img.onerror = () => resolve(minion.portrait);
-      img.src = minion.portrait;
-    }))).then(missing => {
-      const broken = missing.filter(Boolean);
-      const name = "Every path's minion portrait file loads";
+    // ---------------------------------------------------------------
+    // Async checks: asset files and the real combat page handoff
+    // ---------------------------------------------------------------
+    let asyncCount = 0;
+    function reportAsync(name, error) {
+      asyncCount++;
       const line = document.createElement("div");
-      line.className = broken.length ? "fail" : "pass";
-      line.textContent = broken.length
-        ? `FAIL  ${name} -> missing: ${broken.join(", ")}`
-        : `PASS  ${name}`;
+      line.className = error ? "fail" : "pass";
+      line.textContent = error ? `FAIL  ${name} -> ${error.message || error}` : `PASS  ${name}`;
       pre.appendChild(line);
-      if (broken.length) failures++;
-      const total = results.length + 1;
+      if (error) failures++;
+    }
+
+    function portraitCheck() {
+      return Promise.all(PATH_BOSS_ROUTES.map(route => new Promise(resolve => {
+        const minion = getMinionDefinition(route.minionId);
+        const img = new Image();
+        img.onload = () => resolve(img.naturalWidth > 0 ? null : minion.portrait);
+        img.onerror = () => resolve(minion.portrait);
+        img.src = minion.portrait;
+      }))).then(missing => {
+        const broken = missing.filter(Boolean);
+        reportAsync("Every path's minion portrait file loads",
+          broken.length ? new Error("missing: " + broken.join(", ")) : null);
+      });
+    }
+
+    // Loads the combat page in a hidden 1000x650 frame and waits for ready().
+    function loadFrame(src, ready) {
+      return new Promise((resolve, reject) => {
+        const frame = document.createElement("iframe");
+        frame.style.cssText = "width:1000px;height:650px;border:0;position:absolute;left:-2000px";
+        frame.src = src;
+        const started = Date.now();
+        const wait = () => {
+          let done = false;
+          try { done = ready(frame.contentWindow); } catch (_) {}
+          if (done) resolve(frame);
+          else if (Date.now() - started > 10000) { frame.remove(); reject(new Error("timed out loading " + src)); }
+          else setTimeout(wait, 50);
+        };
+        document.body.appendChild(frame);
+        wait();
+      });
+    }
+    const combatReady = w => w.eval("typeof enemy !== 'undefined' && !!enemy && !!player");
+
+    async function combatHandoffCheck() {
+      const name = "Combat page: effective max Sanity, fresh combat state, 150 Sanity minion, unscaled boss, matching totals, tampering rejected";
+      const backup = localStorage.getItem(PROFILE_STORAGE_KEY);
+      try {
+        const baseline = await loadFrame("combat/combat_testing.html?boss=corruptedBear&seed=1", combatReady);
+        const deck = JSON.parse(baseline.contentWindow.eval('JSON.stringify(createStarterDeck("bear"))'));
+        const bossBaseSanity = baseline.contentWindow.eval("enemy.maxSanity");
+        baseline.remove();
+        deck.id = "e2e-deck";
+
+        const profile = makeProfile("e2e-handoff");
+        profile.savedDecks = [deck];
+        profiles = [profile];
+        selectedProfile = profile;
+        pathClearTemporaryRun();
+        assert(pathStartNewRun("bear", "corruptedBear", deck), "run starts");
+        pathRun.effects.push({ id:"x1", resolutionId:"o1", source:"moonwell", attribute:"maximumSanity", percentage:200 },
+                             { id:"x2", resolutionId:"o2", source:"rootbound-scouts", attribute:"outgoingDamage", percentage:100 });
+        navigations.length = 0;
+        pathRandom = fixedRandom([0.9]);
+        assert(pathSelectNode("forest-guard"), "minion launches");
+        pathRandom = Math.random;
+        const minionUrl = navigations[0];
+
+        const minionFrame = await loadFrame(minionUrl, combatReady);
+        const m = JSON.parse(minionFrame.contentWindow.eval(`JSON.stringify({
+          max:player.maxSanity, sanity:player.sanity, armor:player.armor ?? 0,
+          statuses:[player.decay, player.withering, player.poison, player.flight].filter(v => v).length,
+          enemyMax:enemy.maxSanity, enemySanity:enemy.sanity, corruption:pathMinionCorruption,
+          totals:getPathAdventureEffectTotals(), deckId:pathDeckSnapshot && pathDeckSnapshot.id })`));
+        minionFrame.remove();
+        assert(m.max === 300 && m.sanity === 300, `player starts at effective maximum 300 (got ${m.sanity}/${m.max})`);
+        assert(m.armor === 0 && m.statuses === 0, "combat-only armor and statuses start cleared");
+        assert(m.enemyMax === 150 && m.enemySanity === 150, `minion at 150 (got ${m.enemySanity}/${m.enemyMax})`);
+        assert(m.corruption === 0.75, "forced 75% corruption reaches combat");
+        assert(JSON.stringify(m.totals) === JSON.stringify(pathGetEffectTotals()), "combat totals match the map");
+        assert(m.deckId === "e2e-deck", "run deck snapshot used");
+
+        // Boss: the player's modifiers never change the boss's Sanity.
+        pathRun.currentNodeId = "old-shrine";
+        pathRun.completedNodeIds.push("forest-guard", "old-shrine");
+        navigations.length = 0;
+        assert(pathSelectNode("forest-boss"), "boss launches");
+        const bossFrame = await loadFrame(navigations[0], combatReady);
+        const b = JSON.parse(bossFrame.contentWindow.eval("JSON.stringify({ max:player.maxSanity, enemyMax:enemy.maxSanity, boss:activeBoss && activeBoss.id })"));
+        bossFrame.remove();
+        assert(b.max === 300 && b.boss === "corruptedBear", "boss fight keeps adventure Sanity");
+        assert(b.enemyMax === bossBaseSanity, `boss Sanity unchanged (${b.enemyMax} vs ${bossBaseSanity})`);
+        // Tampered effects in the URL never start a fight.
+        const forged = new URL(navigations[0], "http://x/");
+        forged.searchParams.set("effects", JSON.stringify([{ attribute:"maximumSanity", percentage:900 }]));
+        const forgedFrame = await loadFrame("combat/combat_testing.html" + forged.search,
+          w => w.location.pathname.endsWith("index.html") || w.eval("pathHandoffRejected === true"));
+        forgedFrame.remove();
+
+        reportAsync(name, null);
+      } catch (error) {
+        reportAsync(name, error);
+      } finally {
+        pathRandom = Math.random;
+        pathRun = null;
+        if (backup === null) localStorage.removeItem(PROFILE_STORAGE_KEY);
+        else localStorage.setItem(PROFILE_STORAGE_KEY, backup);
+      }
+    }
+
+    (async () => {
+      await portraitCheck();
+      await combatHandoffCheck();
+      const total = results.length + asyncCount;
       document.getElementById("summary").textContent = failures === 0
         ? `PASS: ${total} adventure tests`
         : `FAIL: ${failures} of ${total} adventure tests failed`;
-    });
+      document.body.dataset.done = "true";
+    })();
   </script>
 </body>
 </html>

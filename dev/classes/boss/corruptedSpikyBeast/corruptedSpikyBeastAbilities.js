@@ -18,7 +18,8 @@ function getCorruptionDamageMultiplier(target) {
 
 
 function corruptedSpikyBeastDealDamage(target, amount) {
-  let damage = Math.max(0, amount);
+  // Minion Incomplete Corruption scales once, before modifiers and armor.
+  let damage = Math.max(0, amount) * corruptedIncomingScale(target);
 
   damage *= getCorruptionDamageMultiplier(target);
   damage *= target.damageReductionMultiplier ?? 1;

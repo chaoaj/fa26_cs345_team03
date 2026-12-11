@@ -11,7 +11,10 @@
 // ==================================================
 
 function corruptedRabbitDealDamage(target, amount) {
-  let damage = Math.max(0, amount);
+  // Minion Incomplete Corruption scales once, before modifiers and armor.
+  // Leech healing uses the actual (already scaled) damage and is not
+  // scaled a second time.
+  let damage = Math.max(0, amount) * corruptedIncomingScale(target);
 
   damage *= 1 + Math.max(0, target.corruption ?? 0) / 500;
   damage *= target.damageReductionMultiplier ?? 1;

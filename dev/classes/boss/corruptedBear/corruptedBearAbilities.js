@@ -3,7 +3,8 @@
  * the one-attack-per-turn restriction, and turn/status timing.
  */
 function corruptedBearDealDamage(target, amount) {
-  let damage = Math.max(0, Math.floor(amount));
+  // Minion Incomplete Corruption scales once, before modifiers and armor.
+  let damage = Math.max(0, Math.floor(amount * corruptedIncomingScale(target)));
   // Respect the next-attack modifiers applied by the Bear's debuffs.
   damage = Math.max(0, Math.floor(damage * (target.damageReductionMultiplier ?? 1)));
   const absorbed = Math.min(Math.max(0, target.armor ?? 0), damage);

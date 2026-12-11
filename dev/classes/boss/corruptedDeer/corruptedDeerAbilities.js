@@ -11,7 +11,8 @@
 // ==================================================
 
 function corruptedDeerDealDamage(target, amount) {
-  let damage = Math.max(0, Math.floor(amount));
+  // Minion Incomplete Corruption scales once, before modifiers and armor.
+  let damage = Math.max(0, Math.floor(amount * corruptedIncomingScale(target)));
 
   damage = Math.max(
     0,
@@ -49,9 +50,13 @@ function corruptedDeerCombatDamage(boss, target, amount) {
 function corruptedDeerRestoreSanity(target, amount) {
   const previousSanity = target.sanity ?? 0;
 
+  // Minion Incomplete Corruption scales healing once, before modifiers.
   const healing = Math.max(
     0,
-    Math.floor(amount * (target.healingReductionMultiplier ?? 1))
+    Math.floor(
+      amount * corruptedHealingScale(target) *
+      (target.healingReductionMultiplier ?? 1)
+    )
   );
 
   target.sanity = Math.min(
@@ -293,4 +298,23 @@ const CorruptedDeerEnergyAbilities = {
 
 function resetCorruptedDeerTurnEffects(boss) {
   boss.nextCombatDamageBonus = 0;
+}
+
+
+// ==================================================
+// DEER TURN MANAGEMENT (#41)
+// ==================================================
+
+// Self-Withering applied during a Deer turn lasts until the end of the
+// Deer's NEXT turn, so the following turn can use it to restore Sanity.
+function beginCorruptedDeerTurn(boss) {
+  boss.witheringActiveAtTurnStart = !!boss.withering;
+}
+
+function endCorruptedDeerTurn(boss) {
+  if (boss.witheringActiveAtTurnStart) {
+    resolveCorruptedWithering(boss);
+  }
+  boss.witheringActiveAtTurnStart = false;
+  resetCorruptedDeerTurnEffects(boss);
 }

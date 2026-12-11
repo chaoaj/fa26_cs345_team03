@@ -7,10 +7,10 @@ const BOSS_TESTING_BOSSES = [
     createCharacter: createCorruptedBearCharacter,
     combatAbilities: CorruptedBearAbilities,
     energyAbilities: CorruptedBearEnergyAbilities,
-    endPlayerTurn: (boss, player) => {
-      resolveCorruptedDecay(player);
-      resolveCorruptedBearHealingReduction(player);
-    }
+    // Decay ticks once per round in the round-end periodic phase.
+    periodic: (boss, player) => resolveCorruptedDecay(player),
+    // Healing reduction counts down at the end of each player turn.
+    endPlayerTurn: (boss, player) => resolveCorruptedBearHealingReduction(player)
   },
   {
     id: "corruptedOwl",
@@ -31,6 +31,10 @@ const BOSS_TESTING_BOSSES = [
     createCharacter: createCorruptedDeerCharacter,
     combatAbilities: CorruptedDeerAbilities,
     energyAbilities: CorruptedDeerEnergyAbilities,
+    // Self-Withering lasts until the end of the Deer's next turn.
+    beginTurn: beginCorruptedDeerTurn,
+    endTurn: endCorruptedDeerTurn,
+    // Player Withering blocks the player's next turn of healing, then expires.
     endPlayerTurn: (boss, player) => resolveCorruptedWithering(player)
   },
   {
@@ -65,7 +69,9 @@ const BOSS_TESTING_BOSSES = [
     createCharacter: createCorruptedRabbitCharacter,
     combatAbilities: CorruptedRabbitAbilities,
     energyAbilities: CorruptedRabbitEnergyAbilities,
-    endPlayerTurn: (boss, player) => resolveCorruptedLeechingPoison(boss, player)
+    // Leeching Poison ticks once per round in the round-end periodic phase.
+    periodic: (boss, player) => resolveCorruptedLeechingPoison(boss, player),
+    endTurn: resetCorruptedRabbitTurnEffects
   },
   {
     id: "corruptedWolf",
@@ -78,7 +84,18 @@ const BOSS_TESTING_BOSSES = [
     beginTurn: beginCorruptedWolfTurn,
     endTurn: endCorruptedWolfTurn,
     beginPlayerTurn: beginCorruptedWolfOpponentTurn,
-    endPlayerTurn: endCorruptedWolfOpponentTurn,
+    // Inherited periodic effects: Decay and Leeching Poison on the player.
+    periodic: (boss, player) => {
+      resolveCorruptedDecay(player);
+      resolveCorruptedLeechingPoison(boss, player);
+    },
+    // Inherited expirations at the end of the player's turn: Flight on the
+    // Wolf, plus Withering and healing reduction on the player.
+    endPlayerTurn: (boss, player) => {
+      endCorruptedWolfOpponentTurn(boss);
+      resolveCorruptedWithering(player);
+      resolveCorruptedBearHealingReduction(player);
+    },
     receiveAttack: corruptedWolfReceiveAttack
   }
 ];

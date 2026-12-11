@@ -11,7 +11,8 @@
 // ==================================================
 
 function corruptedBirdDealDamage(target, amount) {
-  let damage = Math.max(0, amount);
+  // Minion Incomplete Corruption scales once, before modifiers and armor.
+  let damage = Math.max(0, amount) * corruptedIncomingScale(target);
 
   damage *= 1 + Math.max(0, target.corruption ?? 0) / 500;
   damage *= target.damageReductionMultiplier ?? 1;
@@ -143,7 +144,8 @@ function corruptedBirdHealAndFly(boss, amount) {
   const previousSanity = boss.sanity ?? 0;
   const maxSanity = boss.maxSanity ?? 250;
 
-  let healing = Math.max(0, amount + bonus);
+  // Minion Incomplete Corruption scales healing once, before modifiers.
+  let healing = Math.max(0, amount + bonus) * corruptedHealingScale(boss);
 
   healing *= boss.healingReductionMultiplier ?? 1;
   healing = Math.max(0, Math.floor(healing));

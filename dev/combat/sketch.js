@@ -75,10 +75,10 @@ let player = null;
 let activeClassId = null;
 let activeBoss = null;
 let activeMinion = null;
-let bossCombatDeck = [];
-let bossCombatDiscard = [];
-let bossEnergyDeck = [];
-let bossEnergyDiscard = [];
+let enemyHandState = null;   // boss/minion persistent hand and piles (#41)
+let enemyRng = Math.random;  // injectable; ?seed=N makes enemy turns reproducible
+let enemyAIContext = null;   // visible player history the enemy AI may use
+let combatPaused = false;    // while true (settings open), enemy actions wait
 let battleLog = [];
 let pathRunId = null;
 let pathEncounterId = null;
@@ -100,6 +100,12 @@ function preload() {
 function setup() {
 
   const params = new URLSearchParams(window.location.search);
+  const seedParam = params.get("seed");
+  enemyRng = seedParam !== null && Number.isFinite(Number(seedParam))
+    ? createSeededRandom(Number(seedParam))
+    : Math.random;
+  // Leaving the page (Run from Battle, Main Menu) invalidates queued enemy actions.
+  window.addEventListener("pagehide", () => { combatActionToken++; });
   pathRunId = params.get("runId");
   pathEncounterId = params.get("encounterId");
   try {
@@ -160,6 +166,17 @@ function setup() {
       throw new TypeError("Path combat requires a non-empty list of valid enemy specs.");
     }
     pathCombatEnemies = enemies;
+  } else if (activeMinion) {
+    // Standalone minion test (?minion=id&corruption=0.25|0.5|0.75): the
+    // minion fights with its boss's full deck, AI and effects.
+    const requested = Number(params.get("corruption"));
+    pathCombatEnemies = [{
+      id: activeMinion.id,
+      name: activeMinion.name,
+      bossId: activeMinion.bossId,
+      maxSanity: 150,
+      damageMultiplier: [0.25, 0.5, 0.75].includes(requested) ? requested : 0.5
+    }];
   }
 
   createCanvas(CANVAS_W, CANVAS_H);
@@ -314,7 +331,8 @@ function startBattle() {
   pathCombatEnemyIndex = 0;
   combatActionToken++;
   combatOutcome = null;
-  if (pathCombatNodeId) {
+  if (pathCombatNodeId || activeMinion) {
+    // Path minions and standalone minion tests (also on Restart Battle).
     enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
   } else if (activeBoss) {
     enemy = createBossEnemy(activeBoss);
@@ -326,6 +344,18 @@ function startBattle() {
   activeClassId = tutorialMode ? "bear" : getActiveClassId();
   classInfo = getClass(activeClassId);
   player = classInfo ? createCharacter(activeClassId) : null;
+  if (player && enemy && enemy.isPathMinion) {
+    // Every minion effect aimed at the player is scaled once at its source.
+    player.incomingEffectScale = enemy.effectScale;
+  }
+  enemyAIContext = {
+    playerClassId: activeClassId,
+    playerDamageHistory: [],
+    playerHealingSeen: 0,
+    playerHealCount: 0,
+    playerArmorSeen: 0,
+    playerArmorCount: 0
+  };
   if (player && (pathCombatNodeId || pathBossNodeId)) {
     const maximumMultiplier = getPathAdventureMultiplier("maximumSanity");
     const baseSanity = player.maxSanity ?? MAX_SANITY;
@@ -429,6 +459,15 @@ function createPathCombatEnemy(spec) {
     minion.isPathMinion = true;
     minion.damageMultiplier = enemySpec.damageMultiplier ??
       enemySpec.corruptionEffectiveness ?? 0.25;
+    // Incomplete Corruption: chosen once per encounter, never rerolled.
+    minion.effectScale = minion.damageMultiplier;
+    if (player) player.incomingEffectScale = minion.effectScale;
+    // Minions keep their own portrait and name; cards use boss artwork.
+    const catalogMinion = typeof MINION_CATALOG !== "undefined"
+      ? MINION_CATALOG.find(entry => entry.id === enemySpec.id) ||
+        MINION_CATALOG.find(entry => entry.bossId === enemySpec.bossId)
+      : null;
+    if (catalogMinion) minion.img = getCardImage(catalogMinion.portrait);
     return minion;
   }
 
@@ -443,15 +482,7 @@ function createPathCombatEnemy(spec) {
   combatEnemy.side = "enemy";
   combatEnemy.isShadow = true;
 
-  if (activeMinion) {
-    combatEnemy.name = activeMinion.name;
-    combatEnemy.maxSanity = 150;
-    combatEnemy.sanity = 150;
-    combatEnemy.displaySanity = 150;
-    combatEnemy.img = getCardImage(activeMinion.portrait);
-  }
-
-  resetBossDecks(null);
+  enemyHandState = null; // generic enemies have no deck
   return combatEnemy;
 }
 
@@ -475,21 +506,9 @@ function createBossEnemy(bossProfile, displayName, maxSanity) {
   combatEnemy.side = "enemy";
   combatEnemy.isShadow = true;
   combatEnemy.img = getCardImage(bossProfile.portrait);
-  resetBossDecks(combatEnemy);
+  // 40 physical cards, shuffled, seven-card persistent hand (#41).
+  enemyHandState = createEnemyHandState(bossProfile.definition, enemyRng);
   return combatEnemy;
-}
-
-function resetBossDecks(character) {
-  bossCombatDeck = character ? character.combatDeck.slice() : [];
-  bossEnergyDeck = character ? character.energyDeck.slice() : [];
-  if (bossCombatDeck.length) {
-    shuffle(bossCombatDeck, true);
-  }
-  if (bossEnergyDeck.length) {
-    shuffle(bossEnergyDeck, true);
-  }
-  bossCombatDiscard = [];
-  bossEnergyDiscard = [];
 }
 
 function getCardImage(path) {
@@ -882,6 +901,7 @@ function useCardAbility(card) {
 
   const sanityBefore = enemy.sanity;
   const playerSanityBefore = player.sanity;
+  const playerArmorBefore = player.armor ?? 0;
   // Adventure damage, healing and armor modifiers are applied inside the
   // shared ability helpers (bearAttack, healBear, gainBearArmor), once.
   if (activeClassId === "bunny") {
@@ -894,6 +914,18 @@ function useCardAbility(card) {
   const preMitigationDamage = Math.max(
     0, sanityBefore - enemy.sanity
   );
+
+  if (enemyAIContext) { // visible player actions the enemy AI may learn from
+    const attempted = sanityBefore - enemy.sanity;
+    if (attempted > 0) enemyAIContext.playerDamageHistory.push(attempted);
+    const healed = player.sanity - playerSanityBefore;
+    if (healed > 0) {
+      enemyAIContext.playerHealingSeen += healed;
+      enemyAIContext.playerHealCount++;
+    }
+    enemyAIContext.playerArmorSeen += Math.max(0, (player.armor ?? 0) - playerArmorBefore);
+    if ((player.armor ?? 0) > playerArmorBefore) enemyAIContext.playerArmorCount = (enemyAIContext.playerArmorCount || 0) + 1;
+  }
 
   if (activeBoss && enemy.sanity < sanityBefore) {
     const incomingDamage = sanityBefore - enemy.sanity;
@@ -991,7 +1023,7 @@ function performAttack(actor) {
         return;
       }
     } else {
-      hitPlayer(activeMinion ? activeMinion.damage : ATTACK_DAMAGE);
+      hitPlayer(ATTACK_DAMAGE);
     }
 
     const damage = sanityBefore - target.sanity;
@@ -1037,27 +1069,20 @@ function performAttack(actor) {
   }));
 }
 
-// Enemy turn: a short pause, then it attacks player's sanity bar
+// Enemy turn: a short pause, then the enemy acts. Any restart, defeat or
+// abandonment changes combatActionToken, so a queued turn never fires late.
 function startEnemyTurn() {
   busy = true;
   const actionToken = combatActionToken;
-  setTimeout(() => { // pause so the enemy's hit does not land on top of player's
-    if (actionToken !== combatActionToken || gameOverMessage) {
-      return;
-    } 
-    if (player.sanity <= 0 || enemy.sanity <= 0) {
-      return;
-    }
-    if (gameOverMessage) {
-      busy = false;
+  const act = () => {
+    if (actionToken !== combatActionToken || gameOverMessage) return;
+    if (combatPaused) { // settings open: wait, then re-check the token
+      setTimeout(act, 100);
       return;
     }
+    if (player.sanity <= 0 || enemy.sanity <= 0) return;
     if (activeBoss) {
       performBossTurn();
-      return;
-    }
-    if (activeMinion) {
-      performAttack(enemy);
       return;
     }
 
@@ -1067,20 +1092,15 @@ function startEnemyTurn() {
     } else {
       performAttack(enemy);
     }
-  }, 700);
+  };
+  setTimeout(act, 700); // pause so the enemy's action does not land on top of the player's
 }
 
-function drawBossCard(deckCards, discardCards) {
-  if (deckCards.length === 0 && discardCards.length > 0) {
-    deckCards.push(...discardCards.splice(0));
-    shuffle(deckCards, true);
-  }
-  return deckCards.pop() ?? null;
-}
-
+// Boss and minion turn: the strategic AI (bossAI.js) chooses legal cards
+// from the persistent hand; the shared handlers resolve them.
 function performBossTurn() {
   if (activeBoss.definition.combatRules.energyResetsEachTurn) {
-    enemy.energy = 0;
+    enemy.energy = 0; // no ordinary carried energy
   }
   if (activeBoss.beginTurn) {
     const playerBefore = player.sanity;
@@ -1102,118 +1122,107 @@ function performBossTurn() {
     return;
   }
 
-  const combatCardId = drawBossCard(bossCombatDeck, bossCombatDiscard);
-  const combatCard = activeBoss.definition.abilities.find(
-    card => card.id === combatCardId
-  );
-  if (combatCardId && !combatCard) {
-    console.error("Missing boss combat card:", activeBoss.id, combatCardId);
-  }
-  const combatCost = combatCard ? (combatCard.energyCost ?? 1) : 0;
-  let energyCardsPlayed = 0;
-
-  while (combatCard && enemy.energy < combatCost && energyCardsPlayed < 3) {
-    const energyCardId = drawBossCard(bossEnergyDeck, bossEnergyDiscard);
-    const energyCard = activeBoss.definition.energyCards.find(
-      card => card.id === energyCardId
-    );
-    if (!energyCard) {
-      if (energyCardId) {
-        console.error("Missing boss energy card:", activeBoss.id, energyCardId);
-      }
-      break;
-    }
-
-    const energyAbility = activeBoss.energyAbilities[energyCard.id];
-    if (typeof energyAbility !== "function") {
-      console.error("Missing boss energy ability:", activeBoss.id, energyCard.id);
-    } else {
-      const playerBefore = player.sanity;
-      const enemyBefore = enemy.sanity;
-
-      energyAbility(enemy, player);
-
-      if (
-        player.sanity < playerBefore ||
-        enemy.sanity < enemyBefore
-      ) {
-        SoundEffects.damage();
-      }
-
-      logEvent(enemy.name + " used " + energyCard.name, ENEMY_LOG_COLOR);
-    }
-
-    bossEnergyDiscard.push(energyCardId);
-    energyCardsPlayed++;
-  }
-
-  if (combatCard) {
-    if (enemy.energy >= combatCost) {
-      enemy.energy -= combatCost;
-      const combatAbility = activeBoss.combatAbilities[combatCard.id];
-      if (typeof combatAbility !== "function") {
-        console.error("Missing boss combat ability:", activeBoss.id, combatCard.id);
-      } else {
-        const sanityBefore = player.sanity;
-        const bossSanityBefore = enemy.sanity;
-        combatAbility(enemy, player);
-        if (enemy.isPathMinion && enemy.sanity > bossSanityBefore) {
-          const healing = enemy.sanity - bossSanityBefore;
-          const corruption = Number.isFinite(enemy.damageMultiplier)
-            ? enemy.damageMultiplier
-            : enemy.corruptionEffectiveness ?? 0.25;
-          enemy.sanity = bossSanityBefore +
-            Math.round(healing * corruption);
-        }
-        syncPlayerBar();
-        playerSanity.hitTimer =
-          player.sanity < sanityBefore ? FLASH_FRAMES : playerSanity.hitTimer;
-
-        let damage = sanityBefore - player.sanity;
-        if (enemy.isPathMinion && damage > 0) {
-          const corruption = Number.isFinite(enemy.damageMultiplier)
-            ? enemy.damageMultiplier
-            : enemy.corruptionEffectiveness ?? 0.25;
-          const minionDamage = Math.ceil(damage * corruption);
-          player.sanity = Math.min(
-            sanityBefore,
-            player.sanity + damage - minionDamage
-          );
-          damage = minionDamage;
-          syncPlayerBar();
-        }
-        if (
-          player.sanity < sanityBefore ||
-          enemy.sanity < bossSanityBefore
-        ) {
-          SoundEffects.damage();
-        }
-
-        if (damage > 0) {
-          playerSanity.hitTimer = FLASH_FRAMES;
-          effects.push(new FloatingText("-" + damage, playerSanity.x, playerSanity.y, [255, 70, 70], 30));
-          logEvent(enemy.name + " used " + combatCard.name + " for " + damage, ENEMY_LOG_COLOR);
-        } else {
-          logEvent(enemy.name + " used " + combatCard.name, ENEMY_LOG_COLOR);
-        }
-        if (enemy.sanity > bossSanityBefore) enemy.healTimer = FLASH_FRAMES;
-      }
-    } else {
-      logEvent(enemy.name + " could not afford " + combatCard.name, ENEMY_LOG_COLOR);
-    }
-    bossCombatDiscard.push(combatCardId);
-  }
-
+  const actionToken = combatActionToken;
+  executeEnemyTurn({
+    profile: activeBoss,
+    boss: enemy,
+    player,
+    handState: enemyHandState,
+    rng: enemyRng,
+    context: enemyAIContext,
+    // Lethal (either side), restart or abandonment stops remaining actions.
+    isTerminal: () => actionToken !== combatActionToken ||
+      Boolean(gameOverMessage) || player.sanity <= 0 || enemy.sanity <= 0,
+    onAction: revealEnemyAction
+  });
+  if (actionToken !== combatActionToken) return;
+  syncPlayerBar();
   endTurn();
+}
+
+// Visible status changes caused by one enemy action, for the battle log.
+function describeEnemyStatusChanges(action) {
+  const parts = [];
+  const p0 = action.playerBefore, b0 = action.bossBefore;
+  const delta = (label, before, after) => {
+    const change = (after ?? 0) - (before ?? 0);
+    if (change !== 0) parts.push(label + (change > 0 ? " +" : " ") + change);
+  };
+  delta("Decay", p0.decay, player.decay);
+  delta("Leeching Poison", p0.leechingPoison, player.leechingPoison);
+  delta("Spikes", b0.spikes, enemy.spikes);
+  delta("Corrupted Spikes", b0.corruptedSpikes, enemy.corruptedSpikes);
+  delta("pending Exhaustion", b0.pendingExhaustion, enemy.pendingExhaustion);
+  if (!p0.withering && player.withering) parts.push("you are Withering");
+  if (!b0.withering && enemy.withering) parts.push("self-Withering");
+  if (!b0.flight && enemy.flight) parts.push("Flight");
+  if (!b0.greed && enemy.greed) parts.push("Greed");
+  if ((enemy.instability ?? 0) > (b0.instability ?? 0)) parts.push("Instability " + enemy.instability);
+  if ((player.nextAttackMultiplier ?? 1) < (p0.nextAttackMultiplier ?? 1)) parts.push("your next attack weakened");
+  if ((player.nextArmorMultiplier ?? 1) < (p0.nextArmorMultiplier ?? 1)) parts.push("your next Armor weakened");
+  if ((player.healingReductionTurns ?? 0) > (p0.healingReductionTurns ?? 0) ||
+      (player.nextHealingMultiplier ?? 1) < (p0.nextHealingMultiplier ?? 1)) parts.push("your healing reduced");
+  return parts.length ? " (" + parts.join(", ") + ")" : "";
+}
+
+// Reveals only what the enemy actually did; its hand stays hidden.
+function revealEnemyAction(action) {
+  syncPlayerBar();
+  const who = enemy.name;
+  if (action.type === "skip") {
+    let line = who + " did not attack (" + action.reason + ")";
+    if (action.discarded) {
+      line += " and discarded " + action.discarded + " card" + (action.discarded === 1 ? "" : "s");
+    }
+    logEvent(line, ENEMY_LOG_COLOR);
+    effects.push(new FloatingText("No attack", enemy.x, enemy.y + 70, [200, 180, 255], 20));
+    return;
+  }
+
+  const damage = action.playerBefore.sanity - player.sanity;
+  const healed = enemy.sanity - action.bossBefore.sanity;
+  let line = who + " played " + action.definition.name;
+  if (action.type === "energy") line += " (+" + action.energyGained + " energy)";
+  if (action.drawn) line += ", drew " + action.drawn;
+  if (damage > 0) line += ", " + damage + " damage";
+  if (healed > 0) line += ", restored " + healed;
+  if (healed < 0) line += ", hurt itself for " + (-healed);
+  if (action.inherited) {
+    line += "; inherited " + action.inherited.abilityName +
+      " (" + action.inherited.sourceName + ")";
+  }
+  logEvent(line + describeEnemyStatusChanges(action), ENEMY_LOG_COLOR);
+  if (damage > 0 || healed < 0) SoundEffects.damage();
+
+  if (action.type === "combat") {
+    effects.push(new FloatingText(action.definition.name, enemy.x, enemy.y + 70, [255, 190, 140], 20));
+  }
+  if (damage > 0) {
+    playerSanity.hitTimer = FLASH_FRAMES;
+    effects.push(new FloatingText("-" + damage, playerSanity.x, playerSanity.y, [255, 70, 70], 30));
+  }
+  if (healed > 0) {
+    enemy.healTimer = FLASH_FRAMES;
+    effects.push(new FloatingText("+" + healed, enemy.x + 60, enemy.y, [120, 230, 120], 26));
+  } else if (healed < 0) {
+    enemy.hitTimer = FLASH_FRAMES;
+  }
+}
+
+// Spiky Beast (and the Wolf's inherited Spikes): every player healing effect
+// purifies Spikes, the allowance and untransferred Corrupted Spikes, even at
+// full Sanity. Corruption already transferred to the player remains.
+function onPlayerHealingEffect(target) {
+  if (!enemy || target !== player || !activeBoss) return;
+  if (activeBoss.id !== "corruptedSpikyBeast" && activeBoss.id !== "corruptedWolf") return;
+  const removed = corruptedSpikyBeastPurify(enemy);
+  if (removed > 0) logEvent("Your healing purified " + removed + " Spikes", STATUS_LOG_COLOR);
 }
 
 function enemyHeal() {
   effects.push(new HealBurst(enemy, () => {
     const before = enemy.sanity;
-    const corruption = enemy.isPathMinion
-      ? (enemy.damageMultiplier ?? enemy.corruptionEffectiveness ?? 0.25)
-      : 1;
-    enemy.heal(Math.round(HEAL_AMOUNT * corruption));
+    enemy.heal(HEAL_AMOUNT);
     logEvent("Enemy healed: " + (enemy.sanity - before), ENEMY_LOG_COLOR);
     endTurn();
   }));
@@ -1241,117 +1250,57 @@ function tickBleed(target) {
   }
 }
 
-// End of a round (after the enemy acts): status effects deal damage,
-// then round-based class effects reset
-// Path minions' periodic damage is rescaled by their corruption in endTurn(),
-// so raw end-of-round damage alone must not end a minion battle here.
-function playerDefeatedThisRound() {
-  return Boolean(gameOverMessage) || (player.sanity <= 0 && !enemy.isPathMinion);
-}
-
+// End of a round (after the enemy acts). Periodic effects resolve enemy
+// first, then player; a lethal result stops the remaining effects and
+// endTurn()/finishCombat() report exactly one terminal result.
 function endRound() {
   const enemyBefore = enemy.sanity;
   const playerBefore = player.sanity;
   const enemySource = statusSource(enemy); // named before the stacks tick down
   const playerSource = statusSource(player);
 
-  // The enemy takes its status damage first, then the player
-  // tickBleed(enemy);
-  // tickBleed(player);
+  try {
+    // 1. Enemy periodic effects.
+    tickBleed(enemy);
+    if (activeClassId === "bunny") {
+      bunnyEndRound(player, enemy); // player's poison on the enemy; combo resets
+    }
+    if (gameOverMessage || enemy.sanity <= 0) return; // endTurn() reports the win
 
-  // if (activeClassId === "bunny") {
-  //   bunnyEndRound(player, enemy); // poison damage (or removal), combo resets
-  // }
-  // if (activeClassId === "wolf") {
-  //   wolfEndRound(player); // packmate chance resets
-  // }
-  // if (activeBoss && activeBoss.endPlayerTurn) {
-  //   activeBoss.endPlayerTurn(enemy, player);
-  // }
-  // if (activeBoss && activeBoss.endTurn) {
-  //   activeBoss.endTurn(enemy, player);
-  // }
-  // if (activeBoss && activeBoss.beginPlayerTurn) {
-  //   activeBoss.beginPlayerTurn(enemy, player);
-  // }
-  // Enemy periodic effects happen first.
-  tickBleed(enemy);
-
-  // Stop if the enemy died from its own status effects.
-  // endTurn() will handle the enemy defeat.
-  if (gameOverMessage || enemy.sanity <= 0) return;
-
-  // Player periodic effects happen second.
-  tickBleed(player);
-
-  // Stop immediately if the player died.
-  if (playerDefeatedThisRound()) {
-    finishCombat("lost");
-    return;
-  }
-
-  // Class-specific end-round effects.
-  if (activeClassId === "bunny") {
-    bunnyEndRound(player, enemy);
-
-    if (playerDefeatedThisRound()) {
+    // 2. Player periodic effects (bleed, Decay, Leeching Poison). Minion
+    //    periodic damage is already scaled at its source.
+    tickBleed(player);
+    if (activeBoss && activeBoss.periodic) {
+      activeBoss.periodic(enemy, player);
+    }
+    if (player.sanity <= 0) {
       finishCombat("lost");
       return;
     }
 
-    if (enemy.sanity <= 0) return;
-  }
-
-  if (activeClassId === "wolf") {
-    wolfEndRound(player);
-
-    if (playerDefeatedThisRound()) {
-      finishCombat("lost");
-      return;
+    // 3. Round bookkeeping: class resets, the enemy's end of turn, the start
+    //    of the player's next turn, and the enemy's hand recycle/refill.
+    if (activeClassId === "wolf") {
+      wolfEndRound(player);
     }
-  }
-
-  // Boss end-round effects.
-  if (activeBoss && activeBoss.endPlayerTurn) {
-    activeBoss.endPlayerTurn(enemy, player);
-
-    if (playerDefeatedThisRound()) {
-      finishCombat("lost");
-      return;
+    if (activeBoss && activeBoss.endTurn) {
+      activeBoss.endTurn(enemy, player);
     }
-
-    if (enemy.sanity <= 0) return;
-  }
-
-  if (activeBoss && activeBoss.endTurn) {
-    activeBoss.endTurn(enemy, player);
-
-    if (playerDefeatedThisRound()) {
-      finishCombat("lost");
-      return;
+    if (activeBoss && activeBoss.beginPlayerTurn) {
+      activeBoss.beginPlayerTurn(enemy, player);
     }
-
-    if (enemy.sanity <= 0) return;
-  }
-
-  if (activeBoss && activeBoss.beginPlayerTurn) {
-    activeBoss.beginPlayerTurn(enemy, player);
-
-    if (playerDefeatedThisRound()) {
-      finishCombat("lost");
-      return;
+    if (enemyHandState) {
+      enemyHandEndRound(enemyHandState, enemyRng);
     }
+  } finally {
+    showStatusDamage(enemy, enemyBefore - enemy.sanity);
+    showStatusDamage(playerSanity, playerBefore - player.sanity);
+    if (enemy.sanity > enemyBefore) enemy.healTimer = FLASH_FRAMES;
 
-    if (enemy.sanity <= 0) return;
+    if (enemyBefore > enemy.sanity) logEvent("Enemy took " + (enemyBefore - enemy.sanity) + " from " + enemySource, STATUS_LOG_COLOR);
+    if (playerBefore > player.sanity) logEvent("You took " + (playerBefore - player.sanity) + " from " + playerSource, STATUS_LOG_COLOR);
+    syncPlayerBar();
   }
-
-  showStatusDamage(enemy, enemyBefore - enemy.sanity);
-  showStatusDamage(playerSanity, playerBefore - player.sanity);
-  if (enemy.sanity > enemyBefore) enemy.healTimer = FLASH_FRAMES;
-
-  if (enemyBefore > enemy.sanity) logEvent("Enemy took " + (enemyBefore - enemy.sanity) + " from " + enemySource, STATUS_LOG_COLOR);
-  if (playerBefore > player.sanity) logEvent("You took " + (playerBefore - player.sanity) + " from " + playerSource, STATUS_LOG_COLOR);
-  syncPlayerBar();
 }
 
 // "bleed", "poison" or "bleed + poison", for the log
@@ -1359,6 +1308,8 @@ function statusSource(target) {
   const kinds = [];
   if ((target.bleed ?? 0) > 0) kinds.push("bleed");
   if ((target.poison ?? 0) > 0) kinds.push("poison");
+  if ((target.decay ?? 0) > 0) kinds.push("Decay");
+  if ((target.leechingPoison ?? 0) > 0) kinds.push("Leeching Poison");
   return kinds.join(" + ") || "status";
 }
 
@@ -1420,30 +1371,14 @@ function endTurn() {
 
   const enemyJustActed = currentTurn === "enemy";
 
+  if (currentTurn === "player" && activeBoss && activeBoss.endPlayerTurn) {
+    // End of the player's turn: effects that last for "the player's next
+    // turn" (Withering, healing reduction, the enemy's Flight) expire now.
+    activeBoss.endPlayerTurn(enemy, player);
+  }
+
   if (enemyJustActed) {
-    const playerSanityBeforeRound = player.sanity;
-    const enemySanityBeforeRound = enemy.sanity;
     endRound();
-    if (enemy.isPathMinion) {
-      // Incomplete Corruption scales only the minion's own periodic damage
-      // to the player and the minion's own healing. Player healing and
-      // player-applied damage to the minion are never scaled.
-      const corruption = enemy.damageMultiplier ??
-        enemy.corruptionEffectiveness ?? 0.25;
-      const playerLoss = playerSanityBeforeRound - player.sanity;
-      if (playerLoss > 0) {
-        player.sanity = Math.max(
-          0,
-          playerSanityBeforeRound - Math.ceil(playerLoss * corruption)
-        );
-      }
-      const minionGain = enemy.sanity - enemySanityBeforeRound;
-      if (minionGain > 0) {
-        enemy.sanity = enemySanityBeforeRound +
-          Math.round(minionGain * corruption);
-      }
-      syncPlayerBar();
-    }
 
     // The player has lost the entire adventure.
     if (player.sanity <= 0) {

@@ -227,7 +227,7 @@ function getTerritoryPrerequisite(profile, territoryId) {
   if (!profile || isTerritoryUnlocked(profile, territoryId)) return null;
   const index = GLOBAL_TERRITORY_BOSS_IDS.indexOf(territoryId);
   if (index < 0) return "Locked";
-  return `Defeat the previous territory's boss (territory ${index}/${GLOBAL_TERRITORY_BOSS_IDS.length})`;
+  return "Defeat the previous territory's boss";
 }
 
 // Records exactly one territory completion per run. Returns true when the

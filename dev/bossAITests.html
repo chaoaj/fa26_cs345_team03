@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Boss AI Tests (#41)</title>
+  <style>
+    body { background:#150d1f; color:#f5e8d0; font-family:Georgia, serif; padding:20px; }
+    .pass { color:#a9e3b4; }
+    .fail { color:#ff8a8a; font-weight:bold; }
+    pre { white-space:pre-wrap; }
+    iframe { width:1000px; height:650px; border:0; position:absolute; left:-2000px; }
+  </style>
+  <script src="classes/bear/bearAbilities.js"></script>
+  <script src="combat/adventureModifiers.js"></script>
+  <script src="classes/boss/corruptedBear/corruptedBear.js"></script>
+  <script src="classes/boss/corruptedOwl/corruptedOwl.js"></script>
+  <script src="classes/boss/corruptedDeer/corruptedDeer.js"></script>
+  <script src="classes/boss/corruptedSpikyBeast/corruptedSpikyBeast.js"></script>
+  <script src="classes/boss/corruptedBird/corruptedBird.js"></script>
+  <script src="classes/boss/corruptedRabbit/corruptedRabbit.js"></script>
+  <script src="classes/boss/corruptedWolf/corruptedWolf.js"></script>
+  <script src="classes/boss/bossEffectScale.js"></script>
+  <script src="classes/boss/corruptedBear/corruptedBearAbilities.js"></script>
+  <script src="classes/boss/corruptedOwl/corruptedOwlAbilities.js"></script>
+  <script src="classes/boss/corruptedDeer/corruptedDeerAbilities.js"></script>
+  <script src="classes/boss/corruptedSpikyBeast/corruptedSpikyBeastAbilities.js"></script>
+  <script src="classes/boss/corruptedBird/corruptedBirdAbilities.js"></script>
+  <script src="classes/boss/corruptedRabbit/corruptedRabbitAbilities.js"></script>
+  <script src="classes/boss/corruptedWolf/corruptedWolfAbilities.js"></script>
+  <script src="combat/boss_testing/bossCatalog.js"></script>
+  <script src="combat/bossAI.js"></script>
+  <script src="classes/minions/minionCatalog.js"></script>
+</head>
+<body>
+  <h1 id="summary">Running boss AI tests…</h1>
+  <pre id="results"></pre>
+  <script>
+    "use strict";
+    const results = [];
+    let failures = 0;
+    function assert(condition, message) { if (!condition) throw new Error(message); }
+    function eq(actual, expected, message) {
+      if (actual !== expected) throw new Error(`${message}: expected ${expected}, got ${actual}`);
+    }
+    function test(name, body) {
+      try { body(); results.push(["PASS", name]); }
+      catch (error) { failures++; results.push(["FAIL", name + " -> " + error.message]); }
+    }
+
+    const BOSS_IDS = BOSS_TESTING_BOSSES.map(boss => boss.id);
+    const profileOf = id => BOSS_TESTING_BOSSES.find(boss => boss.id === id);
+    const card = (id, type, n = 0) => ({ uid: `${id}#${n}`, id, type });
+    const combatCard = (id, n) => card(id, "combat", n);
+    const energyCard = (id, n) => card(id, "energy", n);
+    let playerHealingHook = null; // test stand-in for the engine's purification hook
+    window.onPlayerHealingEffect = (target, amount) => { if (playerHealingHook) playerHealingHook(target, amount); };
+
+    function makePlayer(overrides = {}) {
+      return Object.assign({ classId:"bear", sanity:100, maxSanity:100, armor:0, energy:0 }, overrides);
+    }
+    function makeBoss(id, overrides = {}) {
+      return Object.assign(profileOf(id).createCharacter(), overrides);
+    }
+    // Builds a hand state from explicit cards (draw pile gets the remaining deck).
+    function handOf(id, cards) {
+      const definition = profileOf(id).definition;
+      const deck = bossAIBuildPhysicalDeck(definition);
+      const hand = [];
+      for (const wanted of cards) {
+        const index = deck.findIndex(entry => entry.id === wanted.id && entry.type === wanted.type);
+        assert(index >= 0, `deck has ${wanted.id}`);
+        hand.push(deck.splice(index, 1)[0]);
+      }
+      return { ownerId:id, handSize:7, drawPile:deck, hand, discard:[] };
+    }
+    function plan(id, boss, player, hand, context = {}) {
+      return planEnemyTurn({ profile:profileOf(id), boss, player, hand, context });
+    }
+    function turn(id, boss, player, handState, extra = {}) {
+      return executeEnemyTurn(Object.assign({ profile:profileOf(id), boss, player, handState,
+        rng:createSeededRandom(5), context:{} }, extra));
+    }
+    // One full round in engine order (minus the player's own cards).
+    function headlessRound(profile, boss, player, handState, rng, context) {
+      if (profile.definition.combatRules.energyResetsEachTurn) boss.energy = 0;
+      if (profile.beginTurn) profile.beginTurn(boss, player);
+      const actions = executeEnemyTurn({ profile, boss, player, handState, rng, context });
+      if (player.sanity > 0 && boss.sanity > 0) {
+        if (profile.periodic) profile.periodic(boss, player);
+        if (profile.endTurn) profile.endTurn(boss, player);
+        if (profile.beginPlayerTurn) profile.beginPlayerTurn(boss, player);
+      }
+      enemyHandEndRound(handState, rng);
+      if (profile.endPlayerTurn) profile.endPlayerTurn(boss, player);
+      return actions;
+    }
+
+    // ===============================================================
+    // Hands, decks and the shared decision contract
+    // ===============================================================
+    test("All seven boss decks are 40 physical cards: 20 combat, 20 energy", () => {
+      for (const id of BOSS_IDS) {
+        const counts = bossAIDeckCounts(profileOf(id).definition);
+        assert(counts.valid, `${id}: ${counts.total} (${counts.combat}/${counts.energy})`);
+      }
+    });
+
+    test("Hands start at seven shuffled cards with seeded, reproducible order", () => {
+      for (const id of BOSS_IDS) {
+        const a = createEnemyHandState(profileOf(id).definition, createSeededRandom(11));
+        const b = createEnemyHandState(profileOf(id).definition, createSeededRandom(11));
+        eq(a.hand.length, 7, id + " hand size");
+        eq(enemyHandTotal(a), 40, id + " conservation");
+        eq(new Set([...a.drawPile, ...a.hand].map(c => c.uid)).size, 40, id + " unique physical cards");
+        eq(a.hand.map(c => c.uid).join(), b.hand.map(c => c.uid).join(), id + " same seed, same hand");
+      }
+    });
+
+    test("Seeded 25-round battles: legal hands, conservation, energy and one attack per turn (all bosses and 21 minions)", () => {
+      for (const id of BOSS_IDS) {
+        for (const scale of [1, 0.25, 0.5, 0.75]) {
+          const profile = profileOf(id);
+          const rng = createSeededRandom(id.length * 97 + scale * 100);
+          const boss = makeBoss(id);
+          if (scale < 1) { boss.maxSanity = 150; boss.sanity = 150; boss.effectScale = scale; }
+          const player = makePlayer({ sanity:5000, maxSanity:5000, incomingEffectScale: scale < 1 ? scale : undefined });
+          const hs = createEnemyHandState(profile.definition, rng);
+          const context = { playerClassId:"bear", playerDamageHistory:[], playerHealingSeen:0, playerHealCount:0, playerArmorSeen:0 };
+          for (let round = 0; round < 25 && boss.sanity > 0 && player.sanity > 0; round++) {
+            const handAtStart = new Set(hs.hand.map(c => c.uid));
+            const drawAtStart = new Set(hs.drawPile.map(c => c.uid));
+            let combatCount = 0, sawCombat = false;
+            const profileRef = profile;
+            const actions = (() => {
+              if (profileRef.definition.combatRules.energyResetsEachTurn) boss.energy = 0;
+              if (profileRef.beginTurn) profileRef.beginTurn(boss, player);
+              return executeEnemyTurn({ profile, boss, player, handState:hs, rng, context,
+                onAction: action => {
+                  assert((boss.energy ?? 0) >= 0, `${id} energy never negative`);
+                  if (action.type === "combat") {
+                    combatCount++; sawCombat = true;
+                    assert(action.bossBefore.energy >= action.cost, `${id} combat was affordable`);
+                  }
+                  if (action.type === "energy") assert(!sawCombat, `${id} energy only before combat`);
+                }});
+            })();
+            assert(combatCount <= 1, `${id} at most one combat card`);
+            const drawnDuringTurn = new Set([...drawAtStart].filter(uid => !hs.drawPile.some(c => c.uid === uid)));
+            for (const action of actions) {
+              if (action.card) assert(handAtStart.has(action.card.uid) || drawnDuringTurn.has(action.card.uid),
+                `${id} played ${action.card.id} from outside the hand`);
+            }
+            eq(enemyHandTotal(hs), 40, `${id} conservation mid-round`);
+            if (profile.periodic) profile.periodic(boss, player);
+            if (profile.endTurn) profile.endTurn(boss, player);
+            if (profile.beginPlayerTurn) profile.beginPlayerTurn(boss, player);
+            enemyHandEndRound(hs, rng);
+            eq(hs.hand.length, 7, `${id} refilled to seven`);
+            eq(enemyHandTotal(hs), 40, `${id} conservation after recycle`);
+            if (profile.endPlayerTurn) profile.endPlayerTurn(boss, player);
+            boss.sanity = Math.max(1, boss.sanity - 3); // the player's chip damage
+          }
+          if (scale < 1) eq(boss.effectScale, scale, `${id} corruption is never rerolled`);
+        }
+      }
+    });
+
+    test("Energy is played before combat with no three-card cap (Owl Blind Fury needs five)", () => {
+      const hs = handOf("corruptedOwl", [combatCard("blindFury"), energyCard("corruptedEnergy"),
+        energyCard("corruptedEnergy"), energyCard("corruptedEnergy"), energyCard("restfulEnergy"),
+        energyCard("restfulEnergy")]);
+      const boss = makeBoss("corruptedOwl"), player = makePlayer({ sanity:300, maxSanity:300 });
+      const actions = turn("corruptedOwl", boss, player, hs);
+      const types = actions.map(a => a.type);
+      eq(types.filter(t => t === "energy").length, 5, "five energy cards");
+      eq(types[types.length - 1], "combat", "combat comes last");
+      eq(actions[actions.length - 1].card.id, "blindFury", "Blind Fury played");
+      eq(boss.energy, 0, "no negative or fabricated energy");
+    });
+
+    test("Avoids spending excess energy with no benefit", () => {
+      const hs = handOf("corruptedSpikyBeast", [combatCard("jaggedClaw"), energyCard("twistedEnergy"),
+        energyCard("corruptedEnergy"), energyCard("corruptedEnergy")]);
+      const boss = makeBoss("corruptedSpikyBeast"), player = makePlayer();
+      const actions = turn("corruptedSpikyBeast", boss, player, hs);
+      eq(actions.filter(a => a.type === "energy").length, 1, "only one energy card for a 1-cost attack");
+      eq(hs.hand.length, 2, "the rest is retained");
+    });
+
+    test("Guaranteed lethal beats non-lethal setup (Bear)", () => {
+      const hand = [combatCard("infectedBite"), combatCard("festeringClaws"), energyCard("corruptedEssence")];
+      const result = plan("corruptedBear", makeBoss("corruptedBear"), makePlayer({ sanity:7 }), hand);
+      assert(result.lethal && result.combatId === "infectedBite", "Infected Bite (7) is lethal: " + result.combatId);
+      const fresh = plan("corruptedBear", makeBoss("corruptedBear"), makePlayer({ sanity:100 }), hand);
+      eq(fresh.combatId, "festeringClaws", "healthy player: Decay setup preferred");
+    });
+
+    test("Lethal accounts for armor and piercing (Owl)", () => {
+      const hand = [combatCard("jaggedTalons"), combatCard("piercingFeathers"),
+        energyCard("fracturedEnergy"), energyCard("corruptedEnergy")];
+      const result = plan("corruptedOwl", makeBoss("corruptedOwl"), makePlayer({ sanity:20, armor:10 }), hand);
+      assert(result.lethal, "lethal found");
+      eq(result.combatId, "piercingFeathers", "piercing ignores 10 armor");
+      const blocked = plan("corruptedOwl", makeBoss("corruptedOwl"),
+        makePlayer({ sanity:20, armor:10, damageReductionMultiplier:0.5 }), hand);
+      assert(!blocked.lethal, "damage reduction makes it non-lethal");
+    });
+
+    test("Lethal uses actual minion effectiveness and never assumes a random inherited kill", () => {
+      const hand = [combatCard("infectedBite"), energyCard("corruptedEssence")];
+      const minionPlayer = makePlayer({ sanity:7, incomingEffectScale:0.5 });
+      assert(!plan("corruptedBear", makeBoss("corruptedBear"), minionPlayer, hand).lethal,
+        "7 damage at 50% is only 3");
+      const wolfHand = [combatCard("hollowBite"), energyCard("corruptedEnergy")];
+      assert(plan("corruptedWolf", makeBoss("corruptedWolf"), makePlayer({ sanity:5 }), wolfHand).lethal,
+        "native 5 damage is a guaranteed kill");
+      assert(!plan("corruptedWolf", makeBoss("corruptedWolf"), makePlayer({ sanity:6 }), wolfHand).lethal,
+        "the random inherited ability is never assumed lethal");
+    });
+
+    test("Lethal stops remaining actions immediately", () => {
+      const hs = handOf("corruptedDeer", [energyCard("blightedEssence"), energyCard("corruptedEnergy"),
+        combatCard("thornStrike"), energyCard("twistedEnergy")]);
+      const player = makePlayer({ sanity:5, withering:true, witheringTurns:1 });
+      const actions = turn("corruptedDeer", makeBoss("corruptedDeer"), player, hs);
+      eq(player.sanity, 0, "Blighted Essence deals the last 5");
+      eq(actions.length, 1, "nothing else is played after lethal");
+    });
+
+    test("No affordable combat: safe skip, retention and bounded discard", () => {
+      // All combat, no energy.
+      let hs = handOf("corruptedBear", ["rottingSwipe","infectedBite","festeringClaws","maddeningRoar",
+        "ravagingCharge","crushingEmbrace","witheringMaul"].map(id => combatCard(id)));
+      let actions = turn("corruptedBear", makeBoss("corruptedBear"), makePlayer(), hs);
+      eq(actions.length, 1, "one skip action"); eq(actions[0].type, "skip", "skipped");
+      eq(actions[0].discarded, 3, "three weakest discarded"); eq(hs.hand.length, 4, "never discards the whole hand");
+      eq(enemyHandTotal(hs), 40, "conservation");
+      // All energy: plays useful energy effects, terminates, keeps cards.
+      hs = handOf("corruptedSpikyBeast", ["corruptedEnergy","corruptedEnergy","twistedEnergy","twistedEnergy",
+        "barbedEnergy","jaggedEnergy","corruptedEnergy"].map(id => energyCard(id)));
+      const beast = makeBoss("corruptedSpikyBeast");
+      actions = turn("corruptedSpikyBeast", beast, makePlayer(), hs);
+      assert(actions[actions.length - 1].type === "skip", "all-energy hand terminates");
+      assert(beast.spikes > 0, "Spike-generating energy is still used for its effect");
+      assert(hs.hand.length >= 4, "retained at least four cards");
+      // Mixed but unaffordable: keeps the attack and its energy.
+      hs = handOf("corruptedOwl", [combatCard("blindFury"), energyCard("corruptedEnergy"),
+        combatCard("shatteredFeathers"), combatCard("fatalDescent"), combatCard("shatteredSky")]);
+      actions = turn("corruptedOwl", makeBoss("corruptedOwl"), makePlayer(), hs);
+      eq(actions[0].type, "skip", "cannot afford anything");
+      assert(hs.hand.some(c => c.type === "energy"), "keeps an energy source for its retained attack");
+    });
+
+    test("Illegal cards are rejected: threshold, Flight, Greed, Instability, missing handler", () => {
+      const bear = profileOf("corruptedBear");
+      eq(bossAICombatLegality(bear, makeBoss("corruptedBear", { sanity:126 }), makePlayer(), combatCard("guardiansLastStand")).legal, false, "126/500 is above 25%");
+      eq(bossAICombatLegality(bear, makeBoss("corruptedBear", { sanity:125 }), makePlayer(), combatCard("guardiansLastStand")).legal, true, "exactly 25%");
+      eq(bossAICombatLegality(bear, makeBoss("corruptedBear", { sanity:124 }), makePlayer(), combatCard("guardiansLastStand")).legal, true, "below 25%");
+      const bird = profileOf("corruptedBird");
+      eq(bossAICombatLegality(bird, makeBoss("corruptedBird", { flight:true }), makePlayer(), combatCard("swiftTalons")).legal, false, "cannot attack while flying");
+      eq(bossAICombatLegality(bird, makeBoss("corruptedBird", { greed:true }), makePlayer(), combatCard("peacefulSkies")).legal, false, "Greed blocks healing/Flight");
+      const wolf = profileOf("corruptedWolf");
+      eq(bossAICombatLegality(wolf, makeBoss("corruptedWolf", { instability:2 }), makePlayer(), combatCard("hollowBite")).legal, false, "Instability 2");
+      const broken = Object.assign({}, bear, { combatAbilities:{} });
+      eq(bossAICombatLegality(broken, makeBoss("corruptedBear"), makePlayer(), combatCard("rottingSwipe")).legal, false, "missing handler");
+      const hs = handOf("corruptedBear", [combatCard("guardiansLastStand"), energyCard("corruptionWell")]);
+      const actions = turn("corruptedBear", makeBoss("corruptedBear"), makePlayer(), hs);
+      assert(!actions.some(a => a.type === "combat"), "illegal Last Stand is never played");
+    });
+
+    test("Planning reads no hidden information, consumes no RNG and mutates nothing", () => {
+      for (const id of BOSS_IDS) {
+        const boss = makeBoss(id, { sanity:90 });
+        const player = makePlayer({ decay:2, leechingPoison:3, armor:4 });
+        const hs = createEnemyHandState(profileOf(id).definition, createSeededRandom(3));
+        const snapshot = JSON.stringify([boss, player, hs]);
+        const realRandom = Math.random;
+        const trap = name => ({ configurable:true, get() { throw new Error("read hidden " + name); } });
+        Object.defineProperty(window, "hand", trap("player hand"));
+        Object.defineProperty(window, "deck", trap("player deck"));
+        Math.random = () => { throw new Error("planning consumed RNG"); };
+        try {
+          plan(id, boss, player, hs.hand, { playerClassId:"bear", playerDamageHistory:[12] });
+        } finally {
+          Math.random = realRandom;
+          delete window.hand; delete window.deck;
+        }
+        eq(JSON.stringify([boss, player, hs]), snapshot, id + " live state unchanged");
+      }
+    });
+
+    test("Selection is deterministic for identical inputs", () => {
+      for (const id of BOSS_IDS) {
+        const hs = createEnemyHandState(profileOf(id).definition, createSeededRandom(21));
+        const a = plan(id, makeBoss(id), makePlayer(), hs.hand);
+        const b = plan(id, makeBoss(id), makePlayer(), hs.hand);
+        eq(a.key, b.key, id + " same decision");
+      }
+    });
+
+    // ===============================================================
+    // Corrupted Bear
+    // ===============================================================
+    test("Bear: Decay thresholds at 3 and 5, Eruption scaling and Last Stand at 25%", () => {
+      const p = s => makePlayer({ decay:s });
+      let t = p(2); CorruptedBearAbilities.infectedBite(makeBoss("corruptedBear"), t); eq(t.sanity, 93, "2 Decay: 7 damage");
+      t = p(3); CorruptedBearAbilities.infectedBite(makeBoss("corruptedBear"), t); eq(t.sanity, 90, "3 Decay: 10 damage");
+      t = p(4); CorruptedBearAbilities.spreadingRot(makeBoss("corruptedBear"), t); eq(t.decay, 6, "4 Decay: +2");
+      t = p(5); CorruptedBearAbilities.spreadingRot(makeBoss("corruptedBear"), t); eq(t.decay, 8, "5 Decay: +3");
+      t = p(6); CorruptedBearAbilities.corruptionEruption(makeBoss("corruptedBear"), t); eq(t.sanity, 86, "6 Decay: 12+2");
+      t = p(0); CorruptedBearAbilities.guardiansLastStand(makeBoss("corruptedBear", { sanity:126 }), t); eq(t.sanity, 100, "above 25%: nothing");
+      t = p(0); CorruptedBearAbilities.guardiansLastStand(makeBoss("corruptedBear", { sanity:125 }), t); eq(t.sanity, 84, "at 25%: 16 damage");
+      eq(t.decay, 2, "and 2 Decay");
+      t = p(5); CorruptedBearEnergyAbilities.overwhelmingTorrents(makeBoss("corruptedBear"), t);
+    });
+
+    test("Bear: early Decay, Eruption held until stacks justify it, Last Stand when legal", () => {
+      const early = plan("corruptedBear", makeBoss("corruptedBear"), makePlayer(),
+        [combatCard("rottingSwipe"), combatCard("festeringClaws"), combatCard("infectedBite"), energyCard("corruptedEssence")]);
+      eq(early.combatId, "festeringClaws", "applies Decay early");
+      const eruptionHand = [combatCard("corruptionEruption"), combatCard("crushingEmbrace"),
+        energyCard("corruptionWell"), energyCard("corruptedEssence")];
+      const low = plan("corruptedBear", makeBoss("corruptedBear"), makePlayer({ decay:1 }), eruptionHand);
+      assert(low.combatId !== "corruptionEruption", "Eruption held at 1 Decay");
+      const high = plan("corruptedBear", makeBoss("corruptedBear"), makePlayer({ decay:24 }), eruptionHand);
+      eq(high.combatId, "corruptionEruption", "Eruption used at 24 Decay");
+      const desperate = plan("corruptedBear", makeBoss("corruptedBear", { sanity:100 }), makePlayer(),
+        [combatCard("guardiansLastStand"), combatCard("rottingSwipe"), energyCard("corruptionWell")]);
+      eq(desperate.combatId, "guardiansLastStand", "Last Stand at 20% Sanity");
+    });
+
+    test("Bear: Roar vs threatening attacks, Charge vs armor builds, Maul vs healing", () => {
+      const hand = [combatCard("maddeningRoar"), combatCard("ravagingCharge"), combatCard("witheringMaul"),
+        energyCard("unstableSurge"), energyCard("corruptedEssence")];
+      const threat = plan("corruptedBear", makeBoss("corruptedBear"), makePlayer({ furyAttacks:2, decay:30 }), hand,
+        { playerClassId:"owl", playerDamageHistory:[40, 45] });
+      assert(threat.combatId === "maddeningRoar" || threat.energyIds.includes("unstableSurge"), "weakens a 40+ damage attacker");
+      const armored = plan("corruptedBear", makeBoss("corruptedBear"), makePlayer({ armor:30 }),
+        [combatCard("ravagingCharge"), combatCard("crushingEmbrace"), energyCard("corruptedMomentum")],
+        { playerClassId:"bear", playerArmorSeen:60, playerDamageHistory:[] });
+      eq(armored.combatId, "ravagingCharge", "Charge against an armor build");
+      const healer = plan("corruptedBear", makeBoss("corruptedBear"), makePlayer({ decay:40 }),
+        [combatCard("witheringMaul"), combatCard("rottingSwipe"), energyCard("corruptedMomentum")],
+        { playerClassId:"bear", playerHealingSeen:60, playerHealCount:2 });
+      eq(healer.combatId, "witheringMaul", "Maul against a healer");
+    });
+
+    test("Bear: healing reduction, armor and next-attack modifiers expire correctly; Decay ticks once", () => {
+      const bear = profileOf("corruptedBear");
+      const player = makePlayer({ sanity:50 });
+      CorruptedBearAbilities.witheringMaul(makeBoss("corruptedBear"), player);
+      healBear(player, 20); eq(player.sanity, 50 - 6 + 10, "turn 1 heals 50%");
+      bear.endPlayerTurn(null, player);
+      healBear(player, 20); eq(player.sanity, 54 + 10, "turn 2 heals 50%");
+      bear.endPlayerTurn(null, player);
+      healBear(player, 20); eq(player.sanity, 84, "expired after two player turns");
+      CorruptedBearEnergyAbilities.taintedFlow(makeBoss("corruptedBear"), player);
+      healBear(player, 8); eq(player.sanity, 90, "Tainted Flow: 25% less once");
+      healBear(player, 8); eq(player.sanity, 98, "then normal");
+      CorruptedBearAbilities.ravagingCharge(makeBoss("corruptedBear"), player);
+      gainBearArmor(player, 8); eq(player.armor, 4, "next Armor halved once");
+      gainBearArmor(player, 8); eq(player.armor, 12, "then normal");
+      const target = makePlayer({ sanity:100 });
+      CorruptedBearAbilities.maddeningRoar(makeBoss("corruptedBear"), player);
+      bearAttack(player, target, 20); eq(target.sanity, 85, "next attack 25% weaker");
+      bearAttack(player, target, 20); eq(target.sanity, 65, "then normal");
+      const decayed = makePlayer({ decay:4 });
+      bear.periodic(null, decayed); bear.endPlayerTurn(null, decayed);
+      eq(decayed.sanity, 96, "Decay ticks once per round"); eq(decayed.decay, 4, "and never decreases");
+    });
+
+    test("Bear: Blighted Renewal draws one card immediately; no healing or armor for the Bear", () => {
+      const hs = handOf("corruptedBear", [energyCard("blightedRenewal"), combatCard("rottingSwipe")]);
+      const boss = makeBoss("corruptedBear");
+      const actions = turn("corruptedBear", boss, makePlayer(), hs);
+      const renewal = actions.find(a => a.card && a.card.id === "blightedRenewal");
+      if (renewal) eq(renewal.drawn, 1, "drew one card");
+      eq(enemyHandTotal(hs), 40, "conservation with mid-turn draw");
+      assert(hs.hand.length <= 7, "hand never exceeds seven");
+      eq(boss.armor, 0, "Bear gains no armor"); eq(boss.sanity, 500, "Bear never heals");
+    });
+
+    // ===============================================================
+    // Corrupted Owl
+    // ===============================================================
+    test("Owl: Exhaustion 0/50/100, piercing, pending timing and recovery order", () => {
+      const strike = exhaustion => { const t = makePlayer(); CorruptedOwlAbilities.jaggedTalons(makeBoss("corruptedOwl", { exhaustion }), t); return 100 - t.sanity; };
+      eq(strike(0), 20, "0% Exhaustion"); eq(strike(50), 10, "50% Exhaustion"); eq(strike(100), 0, "100% Exhaustion");
+      const armored = makePlayer({ armor:30 });
+      CorruptedOwlAbilities.piercingFeathers(makeBoss("corruptedOwl"), armored);
+      eq(armored.sanity, 78, "piercing ignores Armor"); eq(armored.armor, 30, "Armor untouched");
+      const owl = makeBoss("corruptedOwl", { exhaustion:30 });
+      const t = makePlayer();
+      CorruptedOwlAbilities.shatteredFeathers(owl, t);
+      eq(t.sanity, 100 - Math.floor(15 * 0.7), "new pending Exhaustion does not weaken its own attack");
+      eq(owl.pendingExhaustion, 10, "pending recorded");
+      resolveCorruptedOwlExhaustion(owl);
+      eq(owl.exhaustion, 15, "recover 25 first, then add 10");
+      CorruptedOwlEnergyAbilities.lingeringEnergy(owl);
+      owl.energy = 0; startCorruptedOwlTurn(owl);
+      eq(owl.energy, 1, "explicit next-turn energy granted"); eq(owl.temporaryExhaustion, 0, "temporary reset");
+      CorruptedOwlEnergyAbilities.momentOfClarity(owl);
+      const clear = makePlayer(); CorruptedOwlAbilities.jaggedTalons(owl, clear);
+      eq(clear.sanity, 80, "bypass ignores Exhaustion once"); eq(owl.ignoreExhaustion, false, "one-shot flag consumed");
+    });
+
+    test("Owl: prefers bypass/recovery when Exhaustion makes attacks weak; piercing vs armor", () => {
+      const weak = plan("corruptedOwl", makeBoss("corruptedOwl", { exhaustion:80 }), makePlayer({ sanity:300, maxSanity:300 }),
+        [combatCard("jaggedTalons"), energyCard("momentOfClarity"), energyCard("corruptedEnergy"), energyCard("fracturedEnergy")]);
+      assert(weak.energyIds.includes("momentOfClarity"), "uses Moment of Clarity at 80% Exhaustion: " + weak.key);
+      const armor = plan("corruptedOwl", makeBoss("corruptedOwl"), makePlayer({ sanity:300, maxSanity:300, armor:40 }),
+        [combatCard("jaggedTalons"), combatCard("piercingFeathers"), energyCard("fracturedEnergy"), energyCard("corruptedEnergy")]);
+      eq(armor.combatId, "piercingFeathers", "piercing against heavy armor");
+    });
+
+    // ===============================================================
+    // Corrupted Deer
+    // ===============================================================
+    test("Deer: self-heal legality, full Sanity, offensive healing", () => {
+      const deer = makeBoss("corruptedDeer", { sanity:200 });
+      CorruptedDeerAbilities.corruptedRestoration(deer, makePlayer());
+      eq(deer.sanity, 175, "without self-Withering, healing damages the Deer");
+      deer.withering = true;
+      CorruptedDeerAbilities.corruptedRestoration(deer, makePlayer());
+      eq(deer.sanity, 200, "with self-Withering, it restores 25");
+      const full = makeBoss("corruptedDeer", { withering:true });
+      CorruptedDeerAbilities.falseSalvation(full, makePlayer());
+      eq(full.sanity, 400, "capped at full Sanity");
+      const target = makePlayer();
+      CorruptedDeerAbilities.twistedBlessing(makeBoss("corruptedDeer"), target);
+      eq(target.sanity, 85, "offensive corrupted healing damages the player");
+    });
+
+    test("Deer: sets up self-Withering before healing; never self-harms", () => {
+      const hand = [combatCard("corruptedRestoration"), combatCard("hollowBlessing"),
+        energyCard("twistedEnergy"), energyCard("corruptedEnergy")];
+      const setup = plan("corruptedDeer", makeBoss("corruptedDeer", { sanity:120 }), makePlayer({ sanity:300, maxSanity:300 }), hand);
+      eq(setup.combatId, "hollowBlessing", "Hollow Blessing first");
+      const heal = plan("corruptedDeer", makeBoss("corruptedDeer", { sanity:120, withering:true }), makePlayer({ sanity:300, maxSanity:300 }), hand);
+      eq(heal.combatId, "corruptedRestoration", "then legal restoration");
+      const decline = plan("corruptedDeer", makeBoss("corruptedDeer", { sanity:30 }), makePlayer({ sanity:300, maxSanity:300 }),
+        [combatCard("finalBenediction"), energyCard("forsakenBlessing"), energyCard("twistedEnergy")]);
+      assert(decline.combatId !== "finalBenediction", "never heals without Withering (would deal 75 to itself)");
+    });
+
+    test("Deer: player Withering blocks one player turn of healing, nonstacking; self-Withering expires on the Deer's next turn", () => {
+      const deer = profileOf("corruptedDeer");
+      const player = makePlayer({ sanity:50 });
+      CorruptedDeerAbilities.witheringTouch(makeBoss("corruptedDeer"), player);
+      healBear(player, 20); eq(player.sanity, 42, "no healing while Withering");
+      deer.endPlayerTurn(null, player);
+      healBear(player, 20); eq(player.sanity, 62, "expired at the end of the player's turn");
+      const redundant = plan("corruptedDeer", makeBoss("corruptedDeer"), makePlayer({ sanity:300, maxSanity:300, withering:true, witheringTurns:1 }),
+        [combatCard("witheringTouch"), combatCard("thornStrike"), energyCard("corruptedEnergy")], { playerClassId:"bear" });
+      eq(redundant.combatId, "thornStrike", "no redundant Withering");
+      const self = makeBoss("corruptedDeer");
+      deer.beginTurn(self); CorruptedDeerAbilities.hollowBlessing(self, makePlayer()); deer.endTurn(self);
+      assert(self.withering, "still Withering after the turn that applied it");
+      deer.beginTurn(self); deer.endTurn(self);
+      assert(!self.withering, "expired at the end of the Deer's next turn");
+    });
+
+    // ===============================================================
+    // Corrupted Spiky Beast
+    // ===============================================================
+    test("Spiky Beast: allowance, next-phase reset, conversion, transfer and purification", () => {
+      const beast = makeBoss("corruptedSpikyBeast");
+      CorruptedSpikyBeastAbilities.spikeGrowth(beast, makePlayer());
+      const attacker = makePlayer();
+      eq(corruptedSpikyBeastReceiveAttack(beast, attacker, 10).remainingDamage, 0, "first hit absorbed");
+      eq(corruptedSpikyBeastReceiveAttack(beast, attacker, 10).remainingDamage, 5, "allowance exhausted");
+      eq(beast.spikes, 15, "stacks are not consumed");
+      resetCorruptedSpikyBeastSpikes(beast);
+      eq(beast.spikeAbsorptionRemaining, 15, "allowance resets next opposing phase");
+      CorruptedSpikyBeastAbilities.corruptedCoating(beast, attacker);
+      eq(beast.corruptedSpikes, 15, "converted"); eq(beast.spikes, 0, "ordinary Spikes gone");
+      corruptedSpikyBeastReceiveAttack(beast, attacker, 5);
+      eq(attacker.corruption, 15, "transferred on an incoming attack");
+      const hit = makePlayer({ corruption:50 });
+      CorruptedSpikyBeastAbilities.jaggedClaw(beast, hit);
+      eq(hit.sanity, 89, "Corruption: 1 + 50/500");
+      CorruptedSpikyBeastAbilities.toxicCarapace(beast, attacker);
+      CorruptedSpikyBeastAbilities.spikeGrowth(beast, attacker);
+      playerHealingHook = () => corruptedSpikyBeastPurify(beast);
+      const healer = makePlayer({ sanity:100, corruption:15 });
+      healBear(healer, 5);
+      playerHealingHook = null;
+      eq(beast.spikes + beast.corruptedSpikes + beast.spikeAbsorptionRemaining, 0, "healing purifies even at full Sanity");
+      eq(healer.corruption, 15, "transferred Corruption remains");
+    });
+
+    test("Spiky Beast: builds defense early, converts when Spikes justify it, takes lethal", () => {
+      const hand = [combatCard("spikeGrowth"), combatCard("jaggedClaw"), combatCard("corruptedCoating"),
+        energyCard("twistedEnergy"), energyCard("corruptedEnergy")];
+      eq(plan("corruptedSpikyBeast", makeBoss("corruptedSpikyBeast"), makePlayer(), hand).combatId, "spikeGrowth", "defense first");
+      const stacked = plan("corruptedSpikyBeast", makeBoss("corruptedSpikyBeast", { spikes:80, spikeAbsorptionRemaining:80 }), makePlayer(), hand);
+      eq(stacked.combatId, "corruptedCoating", "converts a large Spike stack");
+      const lethal = plan("corruptedSpikyBeast", makeBoss("corruptedSpikyBeast"), makePlayer({ sanity:10 }), hand);
+      assert(lethal.lethal && lethal.combatId === "jaggedClaw", "damage when lethal");
+    });
+
+    // ===============================================================
+    // Corrupted Bird
+    // ===============================================================
+    test("Bird: Greed just below / exactly / above 50%; Greed blocks healing and Flight", () => {
+      const healTo = start => { const b = makeBoss("corruptedBird", { sanity:start }); CorruptedBirdAbilities.restfulFlight(b, makePlayer()); return b; };
+      eq(healTo(119).greed, false, "124/250 below 50%: no Greed");
+      eq(healTo(120).greed, false, "exactly 125/250: no Greed");
+      eq(healTo(121).greed, true, "126/250: Greed");
+      const greedy = makeBoss("corruptedBird", { sanity:100, greed:true });
+      CorruptedBirdAbilities.soaringRecovery(greedy, makePlayer());
+      eq(greedy.sanity, 100, "Greed prevents healing"); eq(greedy.flight, false, "and Flight");
+    });
+
+    test("Bird: Flight blocks direct attacks, not periodic damage, and expires after the player's turn", () => {
+      const bird = profileOf("corruptedBird");
+      const boss = makeBoss("corruptedBird", { sanity:50 });
+      CorruptedBirdAbilities.soaringRecovery(boss, makePlayer());
+      assert(boss.flight && !corruptedBirdCanReceiveDirectAttack(boss), "flying: direct attacks miss");
+      boss.bleed = 5; tickBleedForTest(boss); eq(boss.sanity, 55, "periodic damage still lands");
+      bird.endPlayerTurn(boss);
+      assert(!boss.flight, "Flight expires after the opposing phase");
+      function tickBleedForTest(target) { dealBearDamage(target, target.bleed); target.bleed--; }
+    });
+
+    test("Bird: damage when healthy or greedy, healing/Flight when low, healing beats Flight vs periodic lethal", () => {
+      const hand = [combatCard("swiftTalons"), combatCard("peacefulSkies"), energyCard("twistedEnergy"), energyCard("corruptedEnergy")];
+      eq(plan("corruptedBird", makeBoss("corruptedBird", { sanity:240 }), makePlayer(), hand).combatId, "swiftTalons", "healthy: attack");
+      eq(plan("corruptedBird", makeBoss("corruptedBird", { sanity:40 }), makePlayer(), hand).combatId, "peacefulSkies", "low: heal and fly");
+      eq(plan("corruptedBird", makeBoss("corruptedBird", { sanity:40, greed:true }), makePlayer(), hand).combatId, "swiftTalons", "Greed: attack");
+      const periodic = plan("corruptedBird", makeBoss("corruptedBird", { sanity:6, bleed:8 }), makePlayer(),
+        [combatCard("restfulFlight"), combatCard("desperateEscape"), energyCard("windborneSpirit"), energyCard("corruptedEnergy")]);
+      eq(periodic.combatId, "desperateEscape", "Flight alone would not survive 8 bleed");
+    });
+
+    // ===============================================================
+    // Corrupted Rabbit
+    // ===============================================================
+    test("Rabbit: armor absorbs poison, overkill healing, halving (documented), healing cap", () => {
+      const rabbit = makeBoss("corruptedRabbit", { sanity:500 });
+      let target = makePlayer({ armor:20, leechingPoison:5 });
+      let r = resolveCorruptedLeechingPoison(rabbit, target);
+      eq(r.damage, 0, "armor fully absorbs"); eq(r.healing, 0, "no healing from absorbed poison"); eq(target.leechingPoison, 2, "still halves");
+      target = makePlayer({ sanity:3, leechingPoison:10 });
+      r = resolveCorruptedLeechingPoison(rabbit, target);
+      eq(r.damage, 3, "overkill counts actual Sanity lost"); eq(r.healing, 3, "heals actual damage");
+      target = makePlayer({ leechingPoison:9 });
+      resolveCorruptedLeechingPoison(rabbit, target); eq(target.leechingPoison, 4, "unrefreshed: floor(9/2)");
+      CorruptedRabbitAbilities.toxicBite(rabbit, target); resolveCorruptedLeechingPoison(rabbit, target);
+      eq(target.leechingPoison, 4, "refreshed also halves (current resolver; #39 to confirm)");
+      const full = makeBoss("corruptedRabbit");
+      eq(resolveCorruptedLeechingPoison(full, makePlayer({ leechingPoison:6 })).healing, 0, "healing capped at max Sanity");
+    });
+
+    test("Rabbit: poison first, lethal when available; minion leech healing is not double-scaled", () => {
+      const hand = [combatCard("venomousScratch"), combatCard("corruptedVenom"), energyCard("ravenousEssence"), energyCard("twistedEnergy")];
+      eq(plan("corruptedRabbit", makeBoss("corruptedRabbit"), makePlayer(), hand).combatId, "corruptedVenom", "big poison application");
+      const lethal = plan("corruptedRabbit", makeBoss("corruptedRabbit"), makePlayer({ sanity:2 }), hand);
+      assert(lethal.lethal && lethal.combatId === "venomousScratch", "guaranteed 2 damage kill");
+      const minion = makeBoss("corruptedRabbit", { maxSanity:150, sanity:100, effectScale:0.5 });
+      const target = makePlayer({ leechingPoison:10, incomingEffectScale:0.5 });
+      const r = resolveCorruptedLeechingPoison(minion, target);
+      eq(r.damage, 5, "poison tick scaled once"); eq(r.healing, 5, "healing equals the scaled damage, not 2.5");
+    });
+
+    // ===============================================================
+    // Corrupted Wolf
+    // ===============================================================
+    const seq = values => { let i = 0; return () => values[Math.min(i++, values.length - 1)]; };
+    test("Wolf: all six inherited sources, never itself, no recursion", () => {
+      const sources = getCorruptedWolfReplicationSources();
+      eq(sources.length, 6, "six sources");
+      assert(!sources.some(s => s.definition.id === "corruptedWolf"), "Wolf is never a source");
+      sources.forEach((source, index) => {
+        const wolf = makeBoss("corruptedWolf");
+        const target = makePlayer({ sanity:1000, maxSanity:1000 });
+        corruptedWolfExecuteCombat(wolf, target, "hollowBite", seq([(index + 0.5) / 6, 0.01, 0]));
+        eq(wolf.lastReplicatedAbility.sourceId, source.definition.id, "source " + index);
+      });
+      const wolf = makeBoss("corruptedWolf", { replicationInProgress:true });
+      eq(corruptedWolfReplicate(wolf, makePlayer(), getCorruptedWolfAbility("hollowBite"), seq([0])), null, "no recursive replication");
+    });
+
+    test("Wolf: rarity boundaries, energy shifts and unavailable rarities", () => {
+      const weights = { common:65, rare:35, epic:0, legendary:0 };
+      eq(corruptedWolfRollRarity(weights, () => 0.6499), "common", "just below 65");
+      eq(corruptedWolfRollRarity(weights, () => 0.65), "rare", "at 65");
+      const wolf = makeBoss("corruptedWolf");
+      const card = getCorruptedWolfAbility("hollowBite");
+      CorruptedWolfEnergyAbilities.fracturedEnergy(wolf);
+      let shifted = getCorruptedWolfReplicationWeights(wolf, card);
+      eq(shifted.common, card.replicationWeights.common - 10, "common -10"); eq(shifted.rare, card.replicationWeights.rare + 10, "rare +10");
+      CorruptedWolfEnergyAbilities.essenceOfCorruption(wolf);
+      shifted = getCorruptedWolfReplicationWeights(wolf, card);
+      eq(shifted.legendary, card.replicationWeights.legendary + Math.min(card.replicationWeights.epic, 5), "cannot shift more than exists");
+      const partial = { definition:{ abilities:[{ id:"x", rarity:"common" }, { id:"y", rarity:"rare" }] }, abilities:{ x(){}, y(){} } };
+      eq(corruptedWolfSelectAbility(partial, "legendary", () => 0).id, "y", "falls back to the next lower rarity");
+      const blocked = makeBoss("corruptedWolf", { greed:true, withering:true });
+      const deerIndex = getCorruptedWolfReplicationSources().findIndex(s => s.definition.id === "corruptedDeer");
+      corruptedWolfReplicate(blocked, makePlayer(), { replicationWeights:{ common:0, rare:100, epic:0, legendary:0 } },
+        seq([(deerIndex + 0.5) / 6, 0.5, 0]));
+      eq(blocked.lastReplicatedAbility.effectBlocked, true, "inherited healing blocked by Greed");
+    });
+
+    test("Wolf: Instability 0/1/2 and expiration after the next turn", () => {
+      const wolf = makeBoss("corruptedWolf");
+      assert(corruptedWolfCanAttack(wolf) && corruptedWolfCanReplicate(wolf), "0: native and inherited");
+      corruptedWolfApplyInstability(wolf, "epic");
+      assert(corruptedWolfCanAttack(wolf) && !corruptedWolfCanReplicate(wolf), "1: native only");
+      wolf.instability = 0; beginCorruptedWolfTurn(wolf); corruptedWolfApplyInstability(wolf, "legendary"); endCorruptedWolfTurn(wolf);
+      eq(wolf.instability, 2, "set this turn: still active after the turn");
+      assert(!corruptedWolfCanAttack(wolf), "2: neither");
+      const skip = turn("corruptedWolf", wolf, makePlayer(), handOf("corruptedWolf",
+        [combatCard("hollowBite"), energyCard("twistedEnergy")]));
+      assert(!skip.some(a => a.type === "combat"), "AI does not attack at Instability 2");
+      beginCorruptedWolfTurn(wolf); endCorruptedWolfTurn(wolf);
+      eq(wolf.instability, 0, "expires after the applicable next turn");
+    });
+
+    test("Wolf: inherited Decay, Leeching Poison and Withering hooks resolve", () => {
+      const wolf = profileOf("corruptedWolf");
+      const boss = makeBoss("corruptedWolf", { sanity:700 });
+      const player = makePlayer({ decay:3, leechingPoison:4, withering:true, witheringTurns:1 });
+      wolf.periodic(boss, player);
+      eq(player.sanity, 93, "3 Decay + 4 Leeching Poison"); eq(boss.sanity, 704, "Wolf leeches");
+      wolf.endPlayerTurn(boss, player);
+      assert(!player.withering, "inherited Withering expires");
+    });
+
+    // ===============================================================
+    // Minions and every catalog handler
+    // ===============================================================
+    test("Minion scaling: once, before armor; energy, stacks and durations unchanged", () => {
+      const player = makePlayer({ armor:8, incomingEffectScale:0.5 });
+      CorruptedOwlAbilities.jaggedTalons(makeBoss("corruptedOwl"), player);
+      eq(player.sanity, 98, "20 base at 50% is 10, 8 armor leaves 2");
+      const target = makePlayer({ incomingEffectScale:0.25 });
+      CorruptedBearAbilities.festeringClaws(makeBoss("corruptedBear"), target);
+      eq(target.decay, 2, "stacks not scaled");
+      const boss = makeBoss("corruptedBear");
+      CorruptedBearEnergyAbilities.corruptedEssence(boss, target);
+      eq(boss.energy, 1, "energy not scaled");
+      const decayed = makePlayer({ decay:10, incomingEffectScale:0.5 });
+      resolveCorruptedDecay(decayed); eq(decayed.sanity, 95, "periodic damage scaled once");
+      const bird = makeBoss("corruptedBird", { maxSanity:150, sanity:20, effectScale:0.5 });
+      CorruptedBirdAbilities.peacefulSkies(bird, makePlayer());
+      eq(bird.sanity, 30, "minion healing scaled once"); eq(bird.flight, true, "Flight not scaled");
+      const withered = makePlayer({ incomingEffectScale:0.75 });
+      CorruptedDeerAbilities.witheringTouch(makeBoss("corruptedDeer"), withered);
+      eq(withered.witheringTurns, 1, "duration not scaled");
+    });
+
+    test("Every catalog handler runs for every boss (combat and energy)", () => {
+      for (const id of BOSS_IDS) {
+        const profile = profileOf(id);
+        for (const entry of profile.definition.abilities) {
+          assert(typeof profile.combatAbilities[entry.id] === "function", `${id}.${entry.id} handler`);
+          profile.combatAbilities[entry.id](makeBoss(id, { sanity:50 }), makePlayer({ sanity:500, maxSanity:500 }));
+        }
+        for (const entry of profile.definition.energyCards) {
+          assert(typeof profile.energyAbilities[entry.id] === "function", `${id}.${entry.id} energy handler`);
+          profile.energyAbilities[entry.id](makeBoss(id), makePlayer());
+        }
+      }
+    });
+
+    // ===============================================================
+    // Production combat page (end-to-end, async)
+    // ===============================================================
+    const asyncTests = [];
+    function asyncTest(name, body) { asyncTests.push([name, body]); }
+    function loadCombat(query) {
+      return new Promise((resolve, reject) => {
+        const frame = document.createElement("iframe");
+        frame.src = "combat/combat_testing.html?" + query;
+        frame.onload = () => {
+          const started = Date.now();
+          const wait = () => {
+            let ready = false;
+            try { ready = frame.contentWindow.eval("typeof enemy !== 'undefined' && !!enemy && !!player"); } catch (_) {}
+            if (ready) resolve(frame);
+            else if (Date.now() - started > 8000) reject(new Error("combat page did not start"));
+            else setTimeout(wait, 50);
+          };
+          wait();
+        };
+        document.body.appendChild(frame);
+      });
+    }
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    asyncTest("Engine: all 21 minion/effectiveness combinations start at 150 with the boss deck and own portrait", async () => {
+      const frame = await loadCombat("boss=corruptedBear&seed=1");
+      const w = frame.contentWindow;
+      for (const minion of MINION_CATALOG) {
+        for (const scale of [0.25, 0.5, 0.75]) {
+          const r = w.eval(`(() => { const m = createPathCombatEnemy(${JSON.stringify({ id:minion.id, name:minion.name, bossId:minion.bossId, maxSanity:150, damageMultiplier:scale })});
+            return { max:m.maxSanity, sanity:m.sanity, scale:m.effectScale, owner:enemyHandState.ownerId,
+              total:enemyHandTotal(enemyHandState), img:Object.keys(cardImages).find(k => cardImages[k] === m.img), playerScale:player.incomingEffectScale }; })()`);
+          eq(r.max, 150, minion.id + " max"); eq(r.sanity, 150, minion.id + " start");
+          eq(r.scale, scale, minion.id + " effectiveness"); eq(r.owner, minion.bossId, minion.id + " uses boss deck");
+          eq(r.total, 40, minion.id + " 40 cards"); eq(r.img, minion.portrait, minion.id + " own portrait");
+          eq(r.playerScale, scale, minion.id + " player scale");
+        }
+      }
+      frame.remove();
+    });
+
+    asyncTest("Engine: enemy-first periodic resolution, lethal stops the rest, one terminal result", async () => {
+      const frame = await loadCombat("boss=corruptedBear&seed=2");
+      const w = frame.contentWindow;
+      const r = w.eval(`(() => { let finishes = 0; const real = finishCombat;
+        finishCombat = o => { finishes++; real(o); };
+        enemy.sanity = 3; enemy.bleed = 5; player.sanity = 2; player.decay = 9;
+        currentTurn = "enemy"; endTurn();
+        return { outcome:combatOutcome, playerSanity:player.sanity, finishes }; })()`);
+      eq(r.outcome, "won", "the enemy's bleed resolves first"); eq(r.playerSanity, 2, "player Decay never ticked");
+      eq(r.finishes, 1, "exactly one terminal result");
+      frame.remove();
+    });
+
+    asyncTest("Engine: Flight and player Withering last through the player's turn, then expire", async () => {
+      let frame = await loadCombat("boss=corruptedBird&seed=3");
+      let r = frame.contentWindow.eval(`(() => { enemy.sanity = 60; corruptedBirdHealAndFly(enemy, 10);
+        currentTurn = "enemy"; endTurn(); const during = enemy.flight; const blocked = resolveBossIncomingAttack(20);
+        currentTurn = "player"; busy = true; endTurn(); return { during, blocked, after:enemy.flight }; })()`);
+      assert(r.during, "still flying during the player's turn"); eq(r.blocked, 0, "direct attack blocked");
+      eq(r.after, false, "expires at the end of the player's turn");
+      frame.remove();
+      frame = await loadCombat("boss=corruptedDeer&seed=3");
+      r = frame.contentWindow.eval(`(() => { player.sanity = 50; CorruptedDeerAbilities.witheringTouch(enemy, player);
+        currentTurn = "enemy"; endTurn(); const before = player.sanity; healBear(player, 20); const blocked = player.sanity - before;
+        currentTurn = "player"; endTurn(); return { blocked, withering:player.withering }; })()`);
+      eq(r.blocked, 0, "no healing during the player's next turn"); eq(r.withering, false, "then expires");
+      frame.remove();
+    });
+
+    asyncTest("Engine: revealed log matches actual actions; the hand stays hidden", async () => {
+      const frame = await loadCombat("boss=corruptedOwl&seed=4");
+      const r = frame.contentWindow.eval(`(() => { battleLog = []; const handBefore = enemyHandState.hand.map(c => c.id);
+        const actions = []; const real = revealEnemyAction; revealEnemyAction = a => { actions.push(a); real(a); };
+        currentTurn = "enemy"; player.sanity = 999; player.maxSanity = 999; performBossTurn();
+        const logText = battleLog.map(e => e.text || e.message || String(e)).join("\\n");
+        const played = actions.filter(a => a.card).map(a => a.definition.name);
+        const unplayed = enemyHandState.hand.map(c => CORRUPTED_OWL_CLASS.abilities.concat(CORRUPTED_OWL_CLASS.energyCards).find(d => d.id === c.id).name)
+          .filter(name => !played.includes(name));
+        return { played, logText, unplayed, count:actions.length }; })()`);
+      assert(r.count > 0, "the Owl acted");
+      for (const name of r.played) assert(r.logText.includes(name), "logged " + name);
+      for (const name of r.unplayed) assert(!r.logText.includes(name), "hidden card revealed: " + name);
+      frame.remove();
+    });
+
+    asyncTest("Engine: restart, pause and abandonment cancel queued enemy actions", async () => {
+      const frame = await loadCombat("boss=corruptedRabbit&seed=5");
+      const w = frame.contentWindow;
+      const handKey = () => w.eval("enemyHandState.hand.map(c => c.uid).join()");
+      w.eval(`currentTurn = "enemy"; startEnemyTurn(); startBattle();`);
+      const afterRestart = handKey();
+      await sleep(1100);
+      eq(handKey(), afterRestart, "restart: the old queued turn never fired");
+      w.eval(`combatPaused = true; currentTurn = "enemy"; startEnemyTurn();`);
+      const paused = handKey();
+      await sleep(1100);
+      eq(handKey(), paused, "paused: no enemy action");
+      w.eval(`window.dispatchEvent(new Event("pagehide")); combatPaused = false;`);
+      await sleep(900);
+      eq(handKey(), paused, "abandoned: the queued action was invalidated");
+      frame.remove();
+    });
+
+    asyncTest("Engine: test-mode boss victory awards no achievements", async () => {
+      const before = localStorage.getItem("whimsy_woe_profiles_v1");
+      const frame = await loadCombat("boss=corruptedWolf&seed=6");
+      const r = frame.contentWindow.eval(`(() => { let recorded = 0;
+        if (typeof recordBossVictory === "function") { const real = recordBossVictory; recordBossVictory = (...a) => { recorded++; return real(...a); }; }
+        enemy.sanity = 0; currentTurn = "player"; endTurn(); return { outcome:combatOutcome, recorded }; })()`);
+      eq(r.outcome, "won", "fight won"); eq(r.recorded, 0, "no boss victory recorded");
+      eq(localStorage.getItem("whimsy_woe_profiles_v1"), before, "profiles untouched");
+      frame.remove();
+    });
+
+    asyncTest("Engine: seeded full boss turns run for all seven bosses without errors", async () => {
+      for (const id of BOSS_IDS) {
+        const frame = await loadCombat(`boss=${id}&seed=9`);
+        const r = frame.contentWindow.eval(`(() => { const errors = []; const realError = console.error;
+          console.error = (...a) => { errors.push(a.join(" ")); realError(...a); };
+          player.sanity = 5000; player.maxSanity = 5000;
+          for (let i = 0; i < 6 && !gameOverMessage; i++) { currentTurn = "enemy"; busy = true; performBossTurn(); }
+          console.error = realError;
+          return { errors, total:enemyHandTotal(enemyHandState), hand:enemyHandState.hand.length }; })()`);
+        eq(r.errors.length, 0, id + " errors: " + r.errors.join("; "));
+        eq(r.total, 40, id + " conservation"); eq(r.hand, 7, id + " hand refilled");
+        frame.remove();
+      }
+    });
+
+    // ===============================================================
+    async function runAll() {
+      for (const [name, body] of asyncTests) {
+        try { await body(); results.push(["PASS", name]); }
+        catch (error) { failures++; results.push(["FAIL", name + " -> " + error.message]); }
+      }
+      document.getElementById("summary").textContent = failures === 0
+        ? `PASS: ${results.length} boss AI tests`
+        : `FAIL: ${failures} of ${results.length} boss AI tests failed`;
+      const pre = document.getElementById("results");
+      for (const [status, name] of results) {
+        const line = document.createElement("div");
+        line.className = status === "PASS" ? "pass" : "fail";
+        line.textContent = `${status}  ${name}`;
+        pre.appendChild(line);
+      }
+    }
+    runAll();
+  </script>
+</body>
+</html>

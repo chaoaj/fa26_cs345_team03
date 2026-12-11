@@ -186,6 +186,9 @@ function pathClearTemporaryRun() {
 }
 
 // Entry point from the main menu and from the combat page's return URL.
+// An active run is kept until the player dies (combat loss or a fatal deal)
+// or finishes the territory, so leaving for the main menu and coming back
+// resumes it where it was left.
 function pathOpen() {
   const params = new URLSearchParams(window.location.search);
   if (params.get("profile") && typeof loadProfiles === "function") {
@@ -198,7 +201,6 @@ function pathOpen() {
     return;
   }
 
-  // A fresh application session or main-menu visit never resumes a run.
   pathRun = null;
   pathResetTransientState();
   pathCloseConfirmation();
@@ -206,18 +208,20 @@ function pathOpen() {
   let encounterVictory = false;
   if (!selectedProfile.paths || typeof selectedProfile.paths !== "object") selectedProfile.paths = {};
   const pending = selectedProfile.paths.pendingAdventure;
-  delete selectedProfile.paths.activeAdventure;
+  const saved = selectedProfile.paths.activeAdventure;
   delete selectedProfile.paths.branchingPath;
   delete selectedProfile.paths.pendingAdventure;
 
   const resultNodeId = params.get("pathNode");
   const result = params.get("pathResult");
-  if (resultNodeId && ["won","lost","abandoned"].includes(result)) {
-    const matches = pending &&
-      pending.runId === params.get("runId") &&
-      pending.encounterId === params.get("encounterId") &&
-      pending.pendingNodeId === resultNodeId;
-    pathRun = matches ? pathNormalizeRun(pending) : null;
+  const hasResult = resultNodeId && ["won","lost","abandoned"].includes(result);
+  const matches = hasResult && pending &&
+    pending.runId === params.get("runId") &&
+    pending.encounterId === params.get("encounterId") &&
+    pending.pendingNodeId === resultNodeId;
+
+  if (matches && (result === "won" || result === "lost")) {
+    pathRun = pathNormalizeRun(pending);
     if (pathRun) {
       const resultNode = pathGetNode(resultNodeId);
       const route = pathGetBossRoute(pathRun.bossId);
@@ -228,13 +232,22 @@ function pathOpen() {
           encounterVictory = true;
         }
       } else {
-        pathTerminateRun(result === "lost"
-          ? "You were defeated. The run has ended."
-          : "You fled the battle. The run has ended.",
+        pathTerminateRun("You were defeated. The run has ended.",
           true, pathEncounterEnemyName(resultNode, route));
       }
-    } else {
+    }
+  } else {
+    if (hasResult && !matches) {
       pathRunNotice = "That encounter result was already processed or is no longer valid.";
+    }
+    // Resume the saved run. Fleeing a battle (or leaving it any other way)
+    // returns to the map with that encounter still unresolved; the old
+    // encounter is invalidated so its result can never be replayed.
+    pathRun = pathNormalizeRun((matches && pending) || saved || pending);
+    if (pathRun) {
+      pathRun.pendingNodeId = null;
+      pathRun.encounterId = null;
+      pathRun.minionCorruption = null;
     }
   }
   const url = new URL(window.location.href);
@@ -253,6 +266,15 @@ function pathOpen() {
     gameState = "pathSelection";
   }
   pathPersistRun();
+}
+
+// Leaves the path for the main menu without ending the run.
+function pathLeaveToMainMenu() {
+  if (pathRun && pathRun.status === "active") pathPersistRun();
+  pathCloseConfirmation();
+  pathResetTransientState();
+  gameState = "mainMenu";
+  return true;
 }
 
 function pathStartNewRun(classId = getSelectedClassId(), territoryId = null, deckSnapshot = null) {
@@ -381,8 +403,12 @@ function pathAvailableNodes() {
   );
 }
 
+// The boss node is wider so a revealed boss name fits inside it.
+const PATH_BOSS_NODE_W = 280;
+
 function pathNodeBounds(node) {
-  return { x:node.x-PATH_NODE_W/2, y:node.y-PATH_NODE_H/2, w:PATH_NODE_W, h:PATH_NODE_H };
+  const w = node.kind === "Boss" ? PATH_BOSS_NODE_W : PATH_NODE_W;
+  return { x:node.x-w/2, y:node.y-PATH_NODE_H/2, w, h:PATH_NODE_H };
 }
 
 function pathPointInside(px, py, box) {
@@ -855,7 +881,7 @@ function pathDrawBossSelection() {
     fill("#ff9f9f");
     textStyle(BOLD);
     textSize(15);
-    text(pathRunNotice, width/2, 600, width-80, 30);
+    text(pathRunNotice, 40, 585, width-80, 30);
   }
   pop();
   cursor(ARROW);
@@ -880,7 +906,7 @@ function pathDrawMap() {
   textStyle(NORMAL);
   textSize(14);
   text(`${route.name}: reach the boss`,width/2,63);
-  pathDrawBoxButton(PATH_MENU_BUTTON, "END RUN");
+  pathDrawBoxButton(PATH_MENU_BUTTON, "MAIN MENU");
   pop();
 
   const available=pathAvailableNodes();
@@ -960,7 +986,8 @@ function pathDrawEncounter() {
   fill("#d6b5e5");
   textStyle(NORMAL);
   textSize(17);
-  text(`${pathNodeDescription(node,route)} ${route.description}`,width/2,190,760,54);
+  // Boxed text is positioned by its top-left corner, so center the box itself.
+  text(`${pathNodeDescription(node,route)} ${route.description}`,width/2-380,163,760,56);
 
   fill(offer.category==="ordinary"?"#cfe5cf":"#ffb3b3");
   textStyle(BOLD);
@@ -971,7 +998,7 @@ function pathDrawEncounter() {
   textSize(15);
   text(
     `Possible effects: +${offer.buffMagnitude}% or ${offer.curseMagnitude}% ${offer.attributeLabel}`,
-    width/2,278,780,40
+    width/2-390,262,780,34
   );
   fill("#ffd071");
   textSize(14);
@@ -1029,7 +1056,7 @@ function pathDrawEventResult() {
     fill("#fff0ce");
     textSize(18);
     text("The corruption consumed you. This run has ended.\nPermanent progression is kept.",
-      width/2,320,560,90);
+      width/2-280,275,560,90);
   } else {
     fill(pathEventResult.outcome === "buff" ? "#a9e3b4" : "#ff8a8a");
     textStyle(BOLD);
@@ -1199,8 +1226,8 @@ function pathDrawAdventureConfirmation() {
 // INPUT
 // =====================================================
 
-// Escape key: leaving an event preview or result never ends the run;
-// leaving the map asks for confirmation first.
+// Escape key: never ends the run. Leaving the map goes to the main menu
+// and keeps the run for later.
 function pathKeyEscape() {
   if (adventureConfirmOpen) return cancelAdventureConfirmation();
   if (gameState === "pathEncounter") return pathReturnToMap();
@@ -1209,7 +1236,7 @@ function pathKeyEscape() {
     gameState = "pathMap";
     return true;
   }
-  if (gameState === "pathMap") return requestAbandon();
+  if (gameState === "pathMap") return pathLeaveToMainMenu();
   if (gameState === "pathVictory" || gameState === "pathDefeat") return pathEndAdventure();
   if (gameState === "pathSelection") {
     gameState = "mainMenu";
@@ -1346,7 +1373,7 @@ function pathMousePressed() {
 
   if (gameState==="pathMap") {
     if (pathPointInside(mouseX,mouseY,PATH_MENU_BUTTON)) {
-      requestAbandon();return false;
+      pathLeaveToMainMenu();return false;
     }
     for (const node of pathAvailableNodes()) {
       if (pathPointInside(mouseX,mouseY,pathNodeBounds(node))) {

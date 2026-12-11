@@ -48,7 +48,8 @@ function getCorruptedWolfReplicationSources() {
 // ==================================================
 
 function corruptedWolfDealDamage(boss, target, amount) {
-  let damage = Math.max(0, amount);
+  // Minion Incomplete Corruption scales once, before modifiers and armor.
+  let damage = Math.max(0, amount) * corruptedIncomingScale(target);
 
   damage *= corruptedOwlDamageMultiplier(boss);
   damage *= boss.nextAttackMultiplier ?? 1;

@@ -41,6 +41,13 @@ function gainBearArmor(player, amount) {
       bearAdventureEffects(player)
     );
   }
+  // Boss debuffs (Ravaging Charge, Feral Resonance) weaken the next
+  // Armor-generating effect once, then expire.
+  if (amount > 0 && Number.isFinite(player.nextArmorMultiplier) &&
+      player.nextArmorMultiplier !== 1) {
+    amount = Math.floor(amount * player.nextArmorMultiplier);
+    player.nextArmorMultiplier = 1;
+  }
   const armorBefore = player.armor ?? 0;
 
   player.armor = armorBefore + amount;
@@ -63,10 +70,25 @@ function healBear(player, amount) {
       bearAdventureEffects(player)
     );
   }
+  // Boss healing restrictions (#41): Withering prevents healing entirely;
+  // Bear healing reduction and one-shot reductions shrink it.
+  if (player.withering) {
+    amount = 0;
+  } else {
+    amount *= player.healingReductionMultiplier ?? 1;
+    amount *= player.nextHealingMultiplier ?? 1;
+    player.nextHealingMultiplier = 1;
+  }
+  amount = Math.max(0, Math.floor(amount));
   player.sanity = Math.min(
     player.maxSanity,
     player.sanity + amount
   );
+  // Every healing effect is reported, even at full Sanity or when blocked,
+  // so the combat engine can purify Spiky Beast Spikes.
+  if (typeof onPlayerHealingEffect === "function") {
+    onPlayerHealingEffect(player, amount);
+  }
 }
 
 function applyBearBleed(target, amount) {
@@ -96,6 +118,14 @@ function bearAttack(player, target, damage, ordinaryPercentage = 0) {
     total = applyAdditiveDamage(total, bearAdventureEffects(player), percentage);
   } else {
     total = Math.floor(total * (1 + percentage / 100));
+  }
+
+  // Boss debuffs (Maddening Roar, Wing Gust, ...) weaken the player's next
+  // damaging attack once, then expire.
+  if (Number.isFinite(player.nextAttackMultiplier) &&
+      player.nextAttackMultiplier !== 1) {
+    total = Math.floor(total * player.nextAttackMultiplier);
+    player.nextAttackMultiplier = 1;
   }
 
   return dealBearDamage(target, total);
