@@ -241,7 +241,10 @@ function recordBossVictory(profile, classId, territoryId, bossId, runId) {
   const progression = normalizeProfileProgression(profile);
   if (progression.bossVictories.some(v => v.runId === runId)) {
     return progression.bossVictories.some(v =>
-      v.runId === runId && v.bossId === bossId);
+      v.runId === runId &&
+      v.bossId === bossId &&
+      v.classId === classId &&
+      v.territoryId === territoryId);
   }
   // A locked territory can never produce a victory.
   if (!progression.unlockedTerritories.includes(territoryId)) return false;
@@ -266,6 +269,11 @@ function recordBossVictory(profile, classId, territoryId, bossId, runId) {
   normalizeProfileProgression(profile);
 
   if (!Array.isArray(profile.achievements)) profile.achievements = [];
+  const achievementRewards =
+    typeof AchievementManager !== "undefined"
+      ? AchievementManager.evaluateTerritoryVictory(profile)
+      : [];
+
   const earned = [ADVENTURE_ACHIEVEMENT_BY_BOSS[bossId]];
   if (countDefeated(progression, GLOBAL_STARTING_BOSS_IDS) ===
       GLOBAL_STARTING_BOSS_IDS.length) earned.push("Woodland Protector");
@@ -278,6 +286,12 @@ function recordBossVictory(profile, classId, territoryId, bossId, runId) {
   }
 
   if (typeof saveProfiles !== "function" || saveProfiles()) {
+    if (typeof AchievementManager !== "undefined") {
+      AchievementManager.publishRewards(
+        profile, achievementRewards
+      );
+    }
+
     // Single validated boss-victory event for the achievement system.
     if (typeof window !== "undefined" &&
         typeof window.dispatchEvent === "function" &&
@@ -406,6 +420,15 @@ function enterProfileMainMenu(profile) {
   profile.unlockedClasses = [...PROFILE_CLASS_IDS];
   normalizeProfileProgression(profile);
   grantClassTerritory(profile, profile.selectedClassId);
+
+  if (typeof AchievementManager !== "undefined") {
+    const result = AchievementManager.reconcile(profile);
+
+    if (!result.ok) {
+      console.error("Unable to reconcile achievement progress.");
+    }
+  }
+
   saveProfiles();
 
   // Close profile selection windows.
@@ -555,16 +578,47 @@ function drawProfileSlot(slot) {
 
     text(profile.name, x + 25, y + 30);
 
-    // Experience
+    // Profile achievement progression
+    const total = AchievementCatalog.getAll().length;
+    const completed =
+      AchievementManager.getCompletedCount(profile);
+
+    const ratio = total > 0
+      ? Math.min(1, completed / total)
+      : 0;
+
+    const percentage = (ratio * 100).toFixed(1);
+
     textStyle(NORMAL);
-    textSize(15);
+    textSize(13);
     fill(190, 165, 200);
 
     text(
-      "EXP: " + (profile.exp || 0),
+      "Achievements: " + completed + " / " + total,
       x + 25,
-      y + 57
+      y + 52
     );
+
+    textAlign(RIGHT, CENTER);
+    fill(245, 215, 170);
+    text(percentage + "%", x + 405, y + 52);
+
+    // Achievement completion bar
+    const barX = x + 25;
+    const barY = y + 65;
+    const barW = 380;
+    const barH = 6;
+
+    noStroke();
+    fill("#493650");
+    rect(barX, barY, barW, barH, 3);
+
+    if (ratio > 0) {
+      fill(ratio === 1 ? "#edc674" : "#9255c7");
+      rect(barX, barY, barW * ratio, barH, 3);
+    }
+
+    textAlign(LEFT, CENTER);
 
     // Delete button
     const deleteX = x + w - 105;

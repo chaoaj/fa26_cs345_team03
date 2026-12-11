@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Achievement Regression Tests</title>
+  <style>
+    body {
+      font-family: monospace;
+      background: #150d1f;
+      color: #eadbf0;
+      padding: 30px;
+    }
+    .pass { color: #a9e3b4; }
+    .fail { color: #ff8a8a; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1 id="summary">Achievement Regression Tests</h1>
+  <pre id="results"></pre>
+
+  <script>
+    // Isolated storage: never modify actual player profiles.
+    const memoryStorage = new Map();
+
+    Object.defineProperty(window, "sessionStorage", {
+      configurable: true,
+      value: {
+        getItem: key => memoryStorage.get(key) ?? null,
+        setItem: (key, value) =>
+          memoryStorage.set(key, String(value)),
+        removeItem: key => memoryStorage.delete(key)
+      }
+    });
+
+    let saveAllowed = true;
+    let savedProfile = null;
+    let testProfile = null;
+
+    function saveProfiles() {
+      if (!saveAllowed) return false;
+      savedProfile = JSON.stringify(testProfile);
+      return true;
+    }
+  </script>
+
+  <script src="achievements/achievementCatalog.js"></script>
+  <script src="achievements/achievementManager.js"></script>
+  <script src="achievements/achievementEvents.js"></script>
+  <script src="achievements/achievementCombat.js"></script>
+
+  <script>
+    const results = [];
+    let failures = 0;
+    let nextId = 0;
+
+    const counterparts = {
+      bear: "corruptedBear",
+      owl: "corruptedOwl",
+      bunny: "corruptedRabbit",
+      wolf: "corruptedWolf"
+    };
+
+    function assert(condition, message) {
+      if (!condition) throw new Error(message);
+    }
+
+    function test(name, body) {
+      try {
+        saveAllowed = true;
+        AchievementCombat.stop();
+        AchievementManager.clearNotifications();
+        body();
+        results.push(["PASS", name]);
+      } catch (error) {
+        failures++;
+        results.push(["FAIL", name + ": " + error.message]);
+      } finally {
+        AchievementCombat.stop();
+        saveAllowed = true;
+      }
+    }
+
+    function makeProfile() {
+      testProfile = {
+        id: "achievement-test-" + (++nextId),
+        achievements: [],
+        progression: {
+          defeatedBosses: [],
+          bossVictories: []
+        }
+      };
+
+      AchievementManager.normalize(testProfile);
+      return testProfile;
+    }
+
+    function completed(profile, entry) {
+      return AchievementCatalog.isCompleted(
+        profile, entry.id
+      );
+    }
+
+    function applyProgress(profile, entry, amount) {
+      if (entry.mode === "distinct") {
+        profile.progression.defeatedBosses =
+          entry.bossIds.slice(0, amount);
+
+        return AchievementManager.reconcile(profile);
+      }
+
+      if (
+        entry.metric === "counterpartWins" ||
+        entry.metric === "territoryWins"
+      ) {
+        profile.progression.bossVictories =
+          Array.from({ length: amount }, (_, i) => ({
+            runId: "run-" + i,
+            classId: entry.classId,
+            bossId: counterparts[entry.classId]
+          }));
+
+        return AchievementManager.reconcile(profile);
+      }
+
+      return AchievementManager.record(
+        profile,
+        entry.classId,
+        [{
+          metric: entry.metric,
+          value: amount
+        }]
+      );
+    }
+
+    test("Catalog contains exactly 53 achievements", () => {
+      assert(
+        AchievementCatalog.getAll().length === 53,
+        "Incorrect achievement count"
+      );
+    });
+
+    test("Catalog contains 44 unique card rewards", () => {
+      const rewards = AchievementCatalog.getAll()
+        .filter(entry => entry.rewardId)
+        .map(entry => entry.rewardId);
+
+      assert(rewards.length === 44, "Incorrect reward count");
+      assert(new Set(rewards).size === 44, "Duplicate rewards");
+    });
+
+    test("All achievement IDs are unique", () => {
+      const ids = AchievementCatalog.getAll()
+        .map(entry => entry.id);
+
+      assert(new Set(ids).size === 53, "Duplicate IDs");
+    });
+
+    test("Category counts are correct", () => {
+      for (const id of ["bear", "owl", "bunny", "wolf"]) {
+        assert(
+          AchievementCatalog.getCategory(id).length === 11,
+          id + " has incorrect count"
+        );
+      }
+
+      assert(
+        AchievementCatalog.getCategory("adventure").length === 9,
+        "Incorrect adventure count"
+      );
+    });
+
+    // Test every achievement independently.
+    for (const entry of AchievementCatalog.getAll()) {
+      test(entry.name + " - threshold and duplicate prevention", () => {
+        const profile = makeProfile();
+
+        assert(!completed(profile, entry), "Unlocked initially");
+
+        assert(
+          applyProgress(profile, entry, entry.target - 1).ok,
+          "Unable to record initial progress"
+        );
+
+        assert(
+          !completed(profile, entry),
+          "Unlocked below requirement"
+        );
+
+        const derived =
+          entry.mode === "distinct" ||
+          entry.metric === "counterpartWins" ||
+          entry.metric === "territoryWins";
+
+        const increment =
+          derived || entry.mode === "peak"
+            ? entry.target
+            : 1;
+
+        assert(
+          applyProgress(profile, entry, increment).ok,
+          "Unable to reach threshold"
+        );
+
+        assert(
+          completed(profile, entry),
+          "Did not unlock at requirement"
+        );
+
+        applyProgress(profile, entry, entry.target + 1);
+
+        assert(
+          profile.achievements.filter(
+            id => id === entry.id
+          ).length === 1,
+          "Duplicate achievement"
+        );
+
+        if (entry.rewardId) {
+          assert(
+            AchievementCatalog.getReward(entry.rewardId)?.id
+              === entry.id,
+            "Incorrect reward mapping"
+          );
+        }
+      });
+    }
+
+    test("Profile progress remains isolated", () => {
+      const first = makeProfile();
+      const second = makeProfile();
+
+      testProfile = first;
+
+      AchievementManager.record(first, "bear", [
+        { metric: "armorGenerated", value: 500 }
+      ]);
+
+      assert(
+        AchievementManager.getCompletedCount(first) === 2,
+        "Expected two Bear achievements"
+      );
+
+      assert(
+        AchievementManager.getCompletedCount(second) === 0,
+        "Achievement leaked between profiles"
+      );
+    });
+
+    test("Achievements persist after serialization", () => {
+      const profile = makeProfile();
+
+      AchievementManager.record(profile, "bear", [
+        { metric: "armorGenerated", value: 500 }
+      ]);
+
+      const restored = JSON.parse(savedProfile);
+
+      assert(
+        restored.achievementProgress.bear.armorGenerated === 500,
+        "Progress was not persisted"
+      );
+
+      assert(
+        AchievementCatalog.isCompleted(
+          restored, "bear_armor_500"
+        ),
+        "Achievement was not persisted"
+      );
+    });
+
+    test("Failed save rolls back progress and rewards", () => {
+      const profile = makeProfile();
+
+      AchievementManager.record(profile, "bear", [
+        { metric: "armorGenerated", value: 99 }
+      ]);
+
+      saveAllowed = false;
+
+      const result = AchievementManager.record(
+        profile, "bear", [
+          { metric: "armorGenerated", value: 1 }
+        ]
+      );
+
+      assert(!result.ok, "Failed save reported success");
+
+      assert(
+        profile.achievementProgress.bear.armorGenerated === 99,
+        "Progress was not rolled back"
+      );
+
+      assert(
+        profile.achievements.length === 0,
+        "Reward survived failed save"
+      );
+
+      assert(
+        !AchievementManager.peekNotification(profile.id),
+        "Notification survived failed save"
+      );
+    });
+
+    test("Legacy achievement IDs remain supported", () => {
+      const profile = makeProfile();
+
+      profile.achievements = [
+        "Breaking the Guardian",
+        "unknown_legacy_achievement"
+      ];
+
+      AchievementManager.reconcile(profile);
+
+      assert(
+        profile.achievements.includes("adventure_bear"),
+        "Legacy achievement was not migrated"
+      );
+
+      assert(
+        profile.achievements.includes(
+          "unknown_legacy_achievement"
+        ),
+        "Unknown legacy achievement was removed"
+      );
+
+      assert(
+        AchievementManager.getCompletedCount(profile) === 1,
+        "Legacy achievement was counted twice"
+      );
+    });
+
+    test("Duplicate encounter victories are ignored", () => {
+      const profile = makeProfile();
+
+      const details = {
+        runId: "run-1",
+        encounterId: "encounter-1",
+        sanity: 40,
+        maxSanity: 100,
+        armor: 10
+      };
+
+      AchievementManager.recordEncounterVictory(
+        profile, "bear", details
+      );
+
+      AchievementManager.recordEncounterVictory(
+        profile, "bear", details
+      );
+
+      assert(
+        profile.achievementProgress.bear.lowSanityWins === 1,
+        "Duplicate low Sanity victory"
+      );
+
+      assert(
+        profile.achievementProgress.bear.armoredWins === 1,
+        "Duplicate armored victory"
+      );
+    });
+
+    test("Exactly 50% Sanity is not below 50%", () => {
+      const profile = makeProfile();
+
+      AchievementManager.recordEncounterVictory(
+        profile, "bear", {
+          runId: "run-1",
+          encounterId: "encounter-1",
+          sanity: 60,
+          maxSanity: 120,
+          armor: 0
+        }
+      );
+
+      assert(
+        !profile.achievementProgress.bear.lowSanityWins,
+        "Incorrect Sanity threshold"
+      );
+    });
+
+    function startCombat(classId, overrides = {}) {
+      const profile = makeProfile();
+      const player = {};
+      const enemy = {};
+
+      const active = AchievementCombat.start({
+        profile,
+        classId,
+        runId: "test-run",
+        encounterId: "test-encounter",
+        validated: true,
+        tutorial: false,
+        isValid: () => true,
+        getPlayer: () => player,
+        getEnemy: () => enemy,
+        ...overrides
+      });
+
+      return { profile, player, enemy, active };
+    }
+
+    function playCard(details, effect = () => {}) {
+      assert(AchievementCombat.beginAction(), "Action rejected");
+      effect();
+      AchievementCombat.cardResolved(details);
+      return AchievementCombat.completeAction();
+    }
+
+    test("Bear Armor events track actual generation", () => {
+      const { profile, player } = startCombat("bear");
+
+      playCard({ type: "combat" }, () => {
+        emitAchievementEvent("armorGenerated", {
+          actor: player,
+          amount: 8,
+          total: 16
+        });
+      });
+
+      assert(
+        profile.achievementProgress.bear.armorGenerated === 8,
+        "Incorrect Armor generation"
+      );
+
+      assert(
+        profile.achievementProgress.bear.peakArmor === 16,
+        "Incorrect peak Armor"
+      );
+    });
+
+    test("Owl tracks Energy, printed cost and actual damage", () => {
+      const { profile, player } = startCombat("owl");
+
+      playCard({
+        type: "energy",
+        energyGenerated: 2
+      });
+
+      playCard({
+        type: "combat",
+        printedCost: 3,
+        effectiveCost: 1,
+        actualDamage: 75
+      }, () => {
+        emitAchievementEvent("insightConsumed", {
+          actor: player,
+          amount: 100
+        });
+      });
+
+      const progress = profile.achievementProgress.owl;
+
+      assert(progress.energyGenerated === 2, "Energy");
+      assert(progress.heavyCombatCards === 1, "Printed cost");
+      assert(progress.peakAttackDamage === 75, "Damage");
+      assert(progress.exactInsightConsumptions === 1, "Insight");
+    });
+
+    test("Rabbit tracks Poison and effective zero cost", () => {
+      const { profile, enemy } = startCombat("bunny");
+
+      playCard({
+        type: "combat",
+        printedCost: 2,
+        effectiveCost: 0
+      }, () => {
+        emitAchievementEvent("poisonApplied", {
+          target: enemy,
+          amount: 5,
+          total: 15
+        });
+      });
+
+      const progress = profile.achievementProgress.bunny;
+
+      assert(progress.poisonApplied === 5, "Poison applied");
+      assert(progress.peakPoison === 15, "Peak Poison");
+      assert(progress.zeroCostCombatCards === 1, "Zero cost");
+      assert(progress.cardsPlayed === 1, "Card count");
+    });
+
+    test("Wolf tracks resolved Packmates and actual healing", () => {
+      const { profile, player } = startCombat("wolf");
+
+      playCard({ type: "combat" }, () => {
+        emitAchievementEvent("packmatesResolved", {
+          actor: player,
+          copies: 2,
+          healing: 12,
+          abilityType: "combat"
+        });
+      });
+
+      const progress = profile.achievementProgress.wolf;
+
+      assert(progress.packmatesResolved === 2, "Replications");
+      assert(progress.packmateHealing === 12, "Healing");
+      assert(progress.peakCopiesPerAbility === 2, "Peak copies");
+      assert(progress.peakPackmatesPerTurn === 2, "Turn copies");
+    });
+
+    test("Rabbit per-turn counters reset", () => {
+      const { profile } = startCombat("bunny");
+
+      playCard({ type: "energy" });
+      playCard({ type: "energy" });
+
+      AchievementCombat.resetTurn();
+
+      playCard({ type: "energy" });
+
+      const progress = profile.achievementProgress.bunny;
+
+      assert(progress.cardsPlayed === 3, "Lifetime count");
+      assert(progress.peakCardsPerTurn === 2, "Turn reset");
+    });
+
+    test("Cancelled actions do not count", () => {
+      const { profile } = startCombat("bunny");
+
+      AchievementCombat.beginAction();
+      AchievementCombat.cardResolved({ type: "energy" });
+      AchievementCombat.cancelAction();
+
+      playCard({ type: "energy" });
+
+      const progress = profile.achievementProgress.bunny;
+
+      assert(progress.cardsPlayed === 1, "Cancelled card counted");
+      assert(progress.peakCardsPerTurn === 1, "Turn count");
+    });
+
+    test("Failed action restores per-turn counters", () => {
+      const { profile } = startCombat("bunny");
+
+      playCard({ type: "energy" });
+
+      saveAllowed = false;
+      assert(!playCard({ type: "energy" }), "Save should fail");
+
+      saveAllowed = true;
+      playCard({ type: "energy" });
+
+      const progress = profile.achievementProgress.bunny;
+
+      assert(progress.cardsPlayed === 2, "Lifetime rollback");
+      assert(progress.peakCardsPerTurn === 2, "Turn rollback");
+    });
+
+    test("Tutorial combat cannot award progress", () => {
+      const { active } = startCombat("bear", {
+        tutorial: true
+      });
+
+      assert(!active, "Tutorial tracking enabled");
+      assert(!AchievementCombat.isActive(), "Active tutorial");
+    });
+
+    test("Unvalidated combat cannot award progress", () => {
+      const { active } = startCombat("bear", {
+        validated: false
+      });
+
+      assert(!active, "Testing combat tracking enabled");
+    });
+
+    const output = document.getElementById("results");
+
+    for (const [status, name] of results) {
+      const line = document.createElement("div");
+      line.className = status.toLowerCase();
+      line.textContent = status + " - " + name;
+      output.appendChild(line);
+    }
+
+    document.getElementById("summary").textContent =
+      (results.length - failures) + " / " +
+      results.length + " tests passed";
+  </script>
+</body>
+</html>

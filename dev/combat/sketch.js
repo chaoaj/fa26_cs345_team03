@@ -309,6 +309,8 @@ function getPathAdventureMultiplier(attribute, effects = pathAdventureEffects) {
 
 // Set everything up for a fresh battle (also used by Restart Battle)
 function startBattle() {
+  AchievementCombat.stop();
+
   pathCombatEnemyIndex = 0;
   combatActionToken++;
   combatOutcome = null;
@@ -371,6 +373,40 @@ function startBattle() {
   busy = false;
   gameOverMessage = classInfo ? null : "This class isn't available yet.";
   currentTurn = null;
+
+  const pending = selectedProfile?.paths?.pendingAdventure;
+
+  AchievementCombat.start({
+    profile: selectedProfile,
+    classId: activeClassId,
+    runId: pathRunId,
+    encounterId: pathEncounterId,
+    tutorial: tutorialMode,
+    validated: Boolean(
+      !pathHandoffRejected &&
+      (pathCombatNodeId || pathBossNodeId) &&
+      pending &&
+      pending.status === "active" &&
+      pending.profileId === selectedProfile?.id &&
+      pending.runId === pathRunId &&
+      pending.encounterId === pathEncounterId &&
+      pending.classId === activeClassId
+    ),
+    getPlayer: () => player,
+    getEnemy: () => enemy,
+    isValid: () => Boolean(
+      !gameOverMessage &&
+      !tutorialMode &&
+      selectedProfile?.paths?.pendingAdventure?.runId === pathRunId &&
+      selectedProfile?.paths?.pendingAdventure?.encounterId === pathEncounterId
+    ),
+    onSaveFailure: () => {
+      logEvent(
+        "Achievement progress could not be saved.",
+        [255, 100, 100]
+      );
+    }
+  });
 
 }
 
@@ -673,6 +709,8 @@ function draw() {
   effects = effects.filter((e) => !e.done);
   pop();
 
+  AchievementNotifications.draw();
+
   if (gameOverMessage) {
     push();
     fill(255, 205, 90);
@@ -853,6 +891,10 @@ function useCardAbility(card) {
     ability(player, enemy);
   }
 
+  const preMitigationDamage = Math.max(
+    0, sanityBefore - enemy.sanity
+  );
+
   if (activeBoss && enemy.sanity < sanityBefore) {
     const incomingDamage = sanityBefore - enemy.sanity;
     enemy.sanity = sanityBefore;
@@ -875,14 +917,21 @@ function useCardAbility(card) {
     playerSanity.healTimer = FLASH_FRAMES; // Honey Feast etc.
   }
   syncPlayerBar();
+
+  return { preMitigationDamage };
 }
 
 // Fires an orb at the target, damage lands on the impact, then the turn passes
 function performAttack(actor) {
   const target = actor.side === "player" ? enemy : playerSanity;
 
+  const actionToken = combatActionToken;
+  let achievementEffectiveCost = null;
+  let actionResolved = false;
+
   if (actor.side === "player") {
     const cost = getCardCost(actor);
+    achievementEffectiveCost = cost;
 
     for (let i = 0; i < cost; i++) {
       player.energy--;
@@ -893,11 +942,48 @@ function performAttack(actor) {
   busy = true;
 
   effects.push(getAttackEffect(actor, target, () => {
+    if (
+      actionResolved ||
+      actionToken !== combatActionToken ||
+      gameOverMessage
+    ) return;
+
+    actionResolved = true;
+
     const sanityBefore = target.sanity;
     const before = captureState();
 
     if (actor.side === "player") {
-      useCardAbility(actor);
+      const trackAchievement =
+        Boolean(getCombatAbilityFunction(
+          activeClassId, actor.data.id
+        )) && AchievementCombat.beginAction();
+
+      try {
+        const resolution = useCardAbility(actor);
+
+        if (trackAchievement) {
+          AchievementCombat.cardResolved({
+            type: "combat",
+            printedCost: actor.data.energyCost ?? 1,
+            effectiveCost: achievementEffectiveCost,
+            preMitigationDamage:
+              resolution?.preMitigationDamage ?? 0,
+            actualDamage: Math.max(
+              0, before.enemySanity - Math.max(0, enemy.sanity)
+            )
+          });
+
+          AchievementCombat.completeAction();
+        }
+      } catch (error) {
+        if (trackAchievement) {
+          AchievementCombat.cancelAction();
+        }
+
+        throw error;
+      }
+
       if (gameOverMessage) return;
 
       if (player.sanity <= 0) {
@@ -1139,8 +1225,20 @@ function tickBleed(target) {
     return;
   }
 
+  const sanityBeforeBleed = target.sanity;
+
   dealBearDamage(target, stacks);
   target.bleed = stacks - 1;
+
+  if (typeof emitAchievementEvent === "function") {
+    emitAchievementEvent("bleedDamage", {
+      target,
+      amount: Math.max(
+        0, sanityBeforeBleed - target.sanity
+      ),
+      immediate: false
+    });
+  }
 }
 
 // End of a round (after the enemy acts): status effects deal damage,
@@ -1383,6 +1481,7 @@ function endTurn() {
 
   // Only continue if the battle is still active.
   if (currentTurn === "player") {
+    AchievementCombat.resetTurn();
     currentTurn = "enemy";
   } else {
     currentTurn = "player";
@@ -1412,6 +1511,27 @@ function finishCombat(outcome) {
   combatActionToken++;
 
   if (outcome === "won") {
+    if (AchievementCombat.isActive() && player.sanity > 0) {
+      const result = AchievementManager.recordEncounterVictory(
+        selectedProfile,
+        activeClassId,
+        {
+          runId: pathRunId,
+          encounterId: pathEncounterId,
+          sanity: player.sanity,
+          maxSanity: player.maxSanity,
+          armor: player.armor ?? 0
+        }
+      );
+
+      if (!result.ok) {
+        logEvent(
+          "Encounter achievement progress could not be saved.",
+          [255, 100, 100]
+        );
+      }
+    }
+
     combatOutcome = "won";
     gameOverMessage = pathBossNodeId
       ? "Boss defeated! You win."
@@ -1425,6 +1545,8 @@ function finishCombat(outcome) {
     combatOutcome = "lost";
     gameOverMessage = "You lost your mind... The adventure has ended.";
   }
+
+  AchievementCombat.stop();
 
   // Stop ongoing combat actions.
   busy = false;
@@ -2047,11 +2169,28 @@ function applyEnergyEffect(effect) {
 function playEnergyCard(card) {
   const target = getNextEnergyTarget();
 
+  const actionToken = combatActionToken;
+  let actionResolved = false;
+
   busy = true;
 
   const shatter = new CardShatter(card, target.x, target.y, [100, 220, 255], () => {
+    if (
+      actionResolved ||
+      actionToken !== combatActionToken ||
+      gameOverMessage
+    ) return;
+
+    actionResolved = true;
+
+    const trackAchievement = AchievementCombat.beginAction();
     const before = captureState();
+
     player.energy = Math.min(player.energy + card.data.energyProvided, MAX_ENERGY);
+
+    const achievementEnergyGenerated = Math.max(
+      0, player.energy - before.energy
+    );
     if (activeClassId === "bunny") {
       bunnyRecordEnergyCard(player);
     }
@@ -2059,7 +2198,24 @@ function playEnergyCard(card) {
     const playerBefore = player.sanity;
     const enemyBefore = enemy.sanity;
 
-    applyEnergyEffect(card.data.effect);
+    try {
+      applyEnergyEffect(card.data.effect);
+
+      if (trackAchievement) {
+        AchievementCombat.cardResolved({
+          type: "energy",
+          energyGenerated: achievementEnergyGenerated
+        });
+
+        AchievementCombat.completeAction();
+      }
+    } catch (error) {
+      if (trackAchievement) {
+        AchievementCombat.cancelAction();
+      }
+
+      throw error;
+    }
 
     if (
       player.sanity < playerBefore ||

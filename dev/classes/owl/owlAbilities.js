@@ -1,5 +1,16 @@
 /** Whimsy & Woe - Owl abilities. Uses existing Bear damage/heal helpers. */
-function owlGain(p,n) { p.insight=(p.insight??0)+n; }
+function owlGain(p,n) {
+  const before = p.insight ?? 0;
+  p.insight = before + n;
+
+  if (typeof emitAchievementEvent === "function") {
+    emitAchievementEvent("insightGenerated", {
+      actor: p,
+      amount: Math.max(0, p.insight - before),
+      total: p.insight
+    });
+  }
+}
 function owlHit(p,t,n,cost) {
   const insight=p.insight??0;
   const eligible=cost>=4 || (cost===3 && insight<=100);
@@ -7,7 +18,16 @@ function owlHit(p,t,n,cost) {
   if(eligible) {
     bonus=insight; // percentage bonus, added to other damage percentages
     if(p.preserveInsight) p.preserveInsight=false;
-    else p.insight=0;
+    else {
+      p.insight = 0;
+
+      if (typeof emitAchievementEvent === "function") {
+        emitAchievementEvent("insightConsumed", {
+          actor: p,
+          amount: insight
+        });
+      }
+    }
   }
   return bearAttack(p,t,n,bonus);
 }

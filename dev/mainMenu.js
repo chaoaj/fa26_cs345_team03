@@ -31,7 +31,7 @@ const MM_BUTTONS = [
   },
   {
     label: "Achievements",
-    state: null
+    state: "achievements"
   },
   {
     label: "Profiles",
@@ -370,6 +370,11 @@ function mmMousePressed() {
 
     if (item.state === "pathMap") {
       pathOpen();
+      return false;
+    }
+
+    if (item.state === "achievements") {
+      AchievementScreen.open();
       return false;
     }
 

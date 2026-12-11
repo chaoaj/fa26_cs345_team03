@@ -41,7 +41,17 @@ function gainBearArmor(player, amount) {
       bearAdventureEffects(player)
     );
   }
-  player.armor = (player.armor ?? 0) + amount;
+  const armorBefore = player.armor ?? 0;
+
+  player.armor = armorBefore + amount;
+
+  if (typeof emitAchievementEvent === "function") {
+    emitAchievementEvent("armorGenerated", {
+      actor: player,
+      amount: Math.max(0, player.armor - armorBefore),
+      total: player.armor
+    });
+  }
 }
 
 function healBear(player, amount) {
@@ -191,8 +201,21 @@ function bearCrushingClaws(player, target) {
     bonusDamage += amount;
   }
 
+  const sanityBeforeBleed = target.sanity;
+
   dealBearDamage(target, bonusDamage);
   target.bleed = 0;
+
+  if (typeof emitAchievementEvent === "function") {
+    emitAchievementEvent("bleedDamage", {
+      actor: player,
+      target,
+      amount: Math.max(
+        0, sanityBeforeBleed - target.sanity
+      ),
+      immediate: true
+    });
+  }
 
   return damage + bonusDamage;
 }

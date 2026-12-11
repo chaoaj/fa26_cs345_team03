@@ -1,7 +1,20 @@
 /** Whimsy & Woe - Bunny abilities. Uses existing Bear damage/heal helpers. */
 function bunnyHit(p,t,n) { return bearAttack(p,t,n); }
 function bunnyPoison(t,n) {
-  if(n>0) { t.poison=(t.poison??0)+n; t.poisonAddedThisRound=true; }
+  if (n > 0) {
+    const before = t.poison ?? 0;
+
+    t.poison = before + n;
+    t.poisonAddedThisRound = true;
+
+    if (typeof emitAchievementEvent === "function") {
+      emitAchievementEvent("poisonApplied", {
+        target: t,
+        amount: Math.max(0, t.poison - before),
+        total: t.poison
+      });
+    }
+  }
 }
 function bunnyEndRound(p,t) {
   if(!t.poisonAddedThisRound) t.poison=0;

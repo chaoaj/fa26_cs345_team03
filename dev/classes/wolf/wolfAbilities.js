@@ -1,5 +1,14 @@
 /** Whimsy & Woe - Wolf abilities. Uses existing Bear damage/heal helpers. */
-function wolfGain(p,n) { p.packmateChance=(p.packmateChance??0)+n; }
+function wolfGain(p,n) {
+  p.packmateChance = (p.packmateChance ?? 0) + n;
+
+  if (typeof emitAchievementEvent === "function") {
+    emitAchievementEvent("packmateChanceChanged", {
+      actor: p,
+      total: p.packmateChance
+    });
+  }
+}
 function wolfCount(p,rng=Math.random) {
   const chance=p.packmateChance??0;
   return Math.floor(chance/100)+(chance%100>0 && rng()<chance%100/100?1:0);
@@ -11,10 +20,31 @@ function wolfResolve(p,t,chance,effect,rng=Math.random) {
   if(damage>0) { damage=bearAttack(p,t,damage); }
   if(effect.heal) healBear(p,effect.heal);
   if(effect.bleed) applyBearBleed(t,effect.bleed);
+  let replicatedHealing = 0;
+
   for(let i=0;i<copies;i++) {
+    const sanityBefore = p.sanity;
+
     if(damage>0) dealBearDamage(t,damage+(p.packmateDamage??0));
     if(effect.heal) healBear(p,effect.heal);
     if(effect.bleed) applyBearBleed(t,effect.bleed);
+
+    replicatedHealing += Math.max(
+      0, p.sanity - sanityBefore
+    );
+  }
+
+  if (
+    copies > 0 &&
+    typeof emitAchievementEvent === "function"
+  ) {
+    emitAchievementEvent("packmatesResolved", {
+      actor: p,
+      target: t,
+      copies,
+      healing: replicatedHealing,
+      abilityType: "combat"
+    });
   }
   return {packmates:copies,damage:damage+copies*(damage>0?damage+(p.packmateDamage??0):0)};
 }

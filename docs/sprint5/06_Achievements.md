@@ -142,3 +142,37 @@ Unlocked Energy cards are usable by every class; unlocked combat cards only by t
 
 ## Definition of done
 All acceptance criteria satisfied, source and tests committed and pushed, actual test and coverage results documented, integration verified against #39–#43 and QA. Balance thresholds are approved design targets, not proof that all unlocks can be obtained in 20 runs; report playtest evidence and coordinate any tuning within sprint rules. No new card designs or separate achievement currency are required.
+
+
+## Approved Achievement Clarifications — December 10, 2026
+
+- Heavy Energy uses the original printed combat card cost,
+  regardless of temporary discounts or cost increases.
+- Single-attack damage is the combined actual Sanity lost
+  during one combat card resolution.
+- Multi-hit attacks contribute their combined actual damage.
+- Damage absorbed by Armor and excess overkill do not count.
+- Subsequent periodic damage does not contribute to the
+  original attack's damage total.
+- Failed or rejected card plays grant no achievement progress.
+
+### Rabbit Rapid Reflexes Exception
+
+- Rapid Reflexes requires 15 successfully resolved combat
+  cards with an effective Energy cost of zero.
+- Naturally free cards and cards discounted to zero count.
+- Progress accumulates across Rabbit encounters and adventures.
+- Energy cards, rejected plays, and replicated effects do not count.
+- All other cost-based achievements use original printed costs.
+
+### Achievement Visual Design
+
+- Reuse the Deck Builder's animated corrupted chains for
+  locked achievements.
+- Darken locked reward artwork while keeping requirements
+  and progress readable.
+- Completed achievements display full-color artwork.
+- Newly unlocked achievements feature a chain-breaking
+  animation followed by a golden glow.
+- Adventure achievements use boss artwork.
+- Maintain visual consistency with the existing game interface.

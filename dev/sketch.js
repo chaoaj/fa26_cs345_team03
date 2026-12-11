@@ -145,6 +145,10 @@ function draw() {
       dbDraw();
       break;
 
+    case "achievements":
+      AchievementScreen.draw();
+      break;
+
     case "classSelection":
       csDraw();
       break;
@@ -182,6 +186,17 @@ function draw() {
       gameState = "startup";
       break;
   }
+  if (
+    selectedProfile &&
+    !SettingsScreen.isOpen() &&
+    !adventureConfirmOpen &&
+    gameState !== "startup" &&
+    gameState !== "profileSelection" &&
+    gameState !== "loading"
+  ) {
+    AchievementNotifications.draw();
+  }
+
   pathDrawSettingsButton();
 
   // Draw the confirmation modal ON TOP of the current screen.
@@ -249,6 +264,10 @@ function keyPressed() {
     if (keyCode === ESCAPE) {
       return dbLeaveToMainMenu();
     }
+  }
+
+  if (gameState === "achievements" && keyCode === ESCAPE) {
+    return AchievementScreen.close();
   }
 
   // Startup -> Profile Selection.
@@ -325,6 +344,9 @@ function mousePressed() {
 
     case "mainMenu":
       return mmMousePressed();
+
+    case "achievements":
+      return AchievementScreen.mousePressed();
 
     case "deckBuilder":
       // Deck builder handles its own modal click routing.

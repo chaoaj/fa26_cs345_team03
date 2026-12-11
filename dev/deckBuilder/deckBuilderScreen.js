@@ -21,7 +21,11 @@
 const DB_WIDTH = 1000;
 const DB_HEIGHT = 650;
 
-const DB_TEST_ACHIEVEMENTS = [];
+function dbGetProfileAchievements() {
+  return Array.isArray(selectedProfile?.achievements)
+    ? selectedProfile.achievements
+    : [];
+}
 
 const DB_LAYOUT = {
   saved: {
@@ -794,7 +798,7 @@ function dbSetup() {
     // to the selected profile's storage.
     const result = saveDeckToLibrary(
       dbDeck,
-      DB_TEST_ACHIEVEMENTS,
+      dbGetProfileAchievements(),
       true
     );
 
@@ -857,7 +861,7 @@ function dbEnsureEquippedDeck() {
     deck =>
       validateFullDeck(
         deck,
-        DB_TEST_ACHIEVEMENTS
+        dbGetProfileAchievements()
       ).valid
   );
 
@@ -865,7 +869,7 @@ function dbEnsureEquippedDeck() {
 
   const result = equipSavedDeck(
     firstValid.id,
-    DB_TEST_ACHIEVEMENTS
+    dbGetProfileAchievements()
   );
 
   if (result.success) {
@@ -1409,7 +1413,7 @@ function dbIsCardLocked(card) {
   if (ability) {
     return !isCombatCardUnlocked(
       card.id,
-      DB_TEST_ACHIEVEMENTS
+      dbGetProfileAchievements()
     );
   }
 
@@ -1419,7 +1423,7 @@ function dbIsCardLocked(card) {
   if (energy) {
     return !(
       energy.unlockedByDefault ||
-      DB_TEST_ACHIEVEMENTS.includes(
+      dbGetProfileAchievements().includes(
         energy.achievementId
       )
     );
@@ -1429,22 +1433,19 @@ function dbIsCardLocked(card) {
 }
 
 function dbAchievementRequirement(card) {
-  if (!card || !card.achievementId) {
-    return (
-      "Complete the required achievement " +
-      "to unlock this card."
-    );
+  const entry = AchievementCatalog.get(card?.achievementId);
+
+  if (!entry) {
+    return "Complete the required achievement to unlock this card.";
   }
 
-  const origin = dbCardOrigin(card);
-
-  const className =
-    origin ? origin.name : "Unknown";
-
-  return (
-    `${className} achievement required: ` +
-    `${card.achievementId}`
+  const progress = AchievementManager.getProgress(
+    selectedProfile, entry.id
   );
+
+  return entry.requirement + " (" +
+    Math.min(progress, entry.target) + "/" +
+    entry.target + ")";
 }
 
 // =====================================================
@@ -1680,7 +1681,7 @@ function dbDrawCollectionCard(
     canAddCardToDeck(
       dbDeck,
       card.id,
-      DB_TEST_ACHIEVEMENTS
+      dbGetProfileAchievements()
     );
 
   const locked =
@@ -2149,7 +2150,7 @@ function dbDrawDeckPanel() {
   const validation =
     validateFullDeck(
       dbDeck,
-      DB_TEST_ACHIEVEMENTS
+      dbGetProfileAchievements()
     );
 
   const counts =
@@ -2878,7 +2879,7 @@ function dbSaveCurrentDeck() {
   const result =
     saveDeckToLibrary(
       dbDeck,
-      DB_TEST_ACHIEVEMENTS
+      dbGetProfileAchievements()
     );
 
   if (result.success) {
@@ -2923,7 +2924,7 @@ function dbEquipCurrentDeck() {
   const result =
     equipSavedDeck(
       dbDeck.id,
-      DB_TEST_ACHIEVEMENTS
+      dbGetProfileAchievements()
     );
 
   if (result.success) {
@@ -2983,7 +2984,7 @@ function dbConfirmDeleteDeck() {
     dbDirty = false;
   } else {
     dbDeck = createStarterDeck(getSelectedClassId());
-    const result = saveDeckToLibrary(dbDeck, DB_TEST_ACHIEVEMENTS, true);
+    const result = saveDeckToLibrary(dbDeck, dbGetProfileAchievements(), true);
     dbSavedDecks = loadClassSavedDecks();
     dbDirty = !result.success;
   }
@@ -3187,7 +3188,7 @@ function dbFinishLeaving() {
 function dbSaveAndLeave() {
   const validation = validateFullDeck(
     dbDeck,
-    DB_TEST_ACHIEVEMENTS
+    dbGetProfileAchievements()
   );
 
   if (!validation.valid) {
@@ -3218,7 +3219,7 @@ function dbDiscardAndLeave() {
 
   const validation = validateFullDeck(
     dbDeck,
-    DB_TEST_ACHIEVEMENTS
+    dbGetProfileAchievements()
   );
 
   // A new incomplete deck has no valid saved
@@ -3248,7 +3249,7 @@ function dbDrawExitModal() {
 
   const validation = validateFullDeck(
     dbDeck,
-    DB_TEST_ACHIEVEMENTS
+    dbGetProfileAchievements()
   );
 
   const valid = validation.valid;
@@ -3381,7 +3382,7 @@ function dbHandleExitModalClick() {
 
   const validation = validateFullDeck(
     dbDeck,
-    DB_TEST_ACHIEVEMENTS
+    dbGetProfileAchievements()
   );
 
   const valid = validation.valid;
@@ -3665,7 +3666,7 @@ function dbMousePressed() {
         addCardToDeck(
           dbDeck,
           card.id,
-          DB_TEST_ACHIEVEMENTS
+          dbGetProfileAchievements()
         );
 
       if (result.success) {
