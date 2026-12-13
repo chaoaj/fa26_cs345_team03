@@ -37,7 +37,11 @@ let board = [];           // your cards in the arena
 let hand = [];            // your cards in hand
 let buttons = [];         // End Turn button
 let effects = [];         // animations currently playing
-let currentTurn = null;   // "player", "enemy", or null before the first card is played
+// Which part of the round is happening. Everything that needs to know
+// "whose turn is it?" reads this one variable.
+// "dealing" -> "playerAction" -> "playerDiscard" -> "enemyAction"
+//   -> "roundEnd" -> "playerAction" ... and "over" once there is a result.
+let combatPhase = "dealing";
 let busy = false;         // true while an animation plays; blocks clicks
 let shakeAmount = 0;      // how hard the screen is shaking right now (pixels)
 let gameOverMessage = null;
@@ -49,6 +53,13 @@ let playerSanity;         // your one shared sanity bar
 
 let deck = [];
 let discard = [];
+
+// Discard phase (#39): End Turn lets the player pick hand cards to discard.
+let discardSelection = new Set();  // hand cards picked to discard
+let cardsReturnedFromArena = [];   // arena cards moved back to the hand, restored on Cancel
+let discardForced = false;         // true after Winter Slumber: no going back to actions
+let discardButtons = [];           // Confirm, Skip, Cancel
+const DISCARD_GLOW = [255, 90, 90];
 
 let cardsToDeal = 0;
 let dealTimer = 0;
@@ -77,6 +88,8 @@ let activeBoss = null;
 let activeMinion = null;
 let enemyHandState = null;   // boss/minion persistent hand and piles (#41)
 let enemyRng = Math.random;  // injectable; ?seed=N makes enemy turns reproducible
+let playerRng = Math.random; // the player's own shuffles; seeded separately by ?seed=N
+let deckError = null;        // why the equipped deck was rejected, if it was
 let enemyAIContext = null;   // visible player history the enemy AI may use
 let combatPaused = false;    // while true (settings open), enemy actions wait
 let battleLog = [];
@@ -103,6 +116,11 @@ function setup() {
   const seedParam = params.get("seed");
   enemyRng = seedParam !== null && Number.isFinite(Number(seedParam))
     ? createSeededRandom(Number(seedParam))
+    : Math.random;
+  // Independent stream for the player's deck, so both sides shuffle
+  // independently but every seeded fight is reproducible.
+  playerRng = seedParam !== null && Number.isFinite(Number(seedParam))
+    ? createSeededRandom(Number(seedParam) + 7919)
     : Math.random;
   // Leaving the page (Run from Battle, Main Menu) invalidates queued enemy actions.
   window.addEventListener("pagehide", () => { combatActionToken++; });
@@ -199,6 +217,19 @@ function setup() {
     b.w = 90;
     b.h = 40;
   }
+
+  // Discard phase controls, in the middle of the (then empty) arena
+  discardButtons = [
+    new Button("Confirm", null, "confirmDiscard", 0, 0),
+    new Button("Skip", null, "skipDiscard", 0, 0),
+    new Button("Cancel", null, "cancelDiscard", 0, 0)
+  ];
+  discardButtons.forEach((b, i) => {
+    b.w = 100;
+    b.h = 38;
+    b.x = arena.x - 165 + i * 115;
+    b.y = arena.y + 20;
+  });
 
   // Top-left, under the game over message
   restartButton = new Button("Restart Battle", null, "restart", 20, 45);
@@ -357,9 +388,11 @@ function startBattle() {
     playerArmorCount: 0
   };
   if (player && (pathCombatNodeId || pathBossNodeId)) {
-    const maximumMultiplier = getPathAdventureMultiplier("maximumSanity");
     const baseSanity = player.maxSanity ?? MAX_SANITY;
-    player.maxSanity = Math.max(1, Math.round(baseSanity * maximumMultiplier));
+    player.maxSanity = Math.max(
+      1,
+      applyAdventureAttribute(baseSanity, "maximumSanity", pathAdventureEffects)
+    );
     player.sanity = player.maxSanity;
   }
 
@@ -394,15 +427,23 @@ function startBattle() {
   } else {
     cardsToDeal = 0;
     effects.push(new SwirlShuffle(deckPile, () => {
-      cardsToDeal = START_HAND_SIZE;
+      if (!deckError) cardsToDeal = START_HAND_SIZE;
     }));
   }
 
   selectedCard = null;
   draggedCard = null;
+  aimingCard = null;
+  discardSelection = new Set();
+  cardsReturnedFromArena = [];
+  discardForced = false;
   busy = false;
-  gameOverMessage = classInfo ? null : "This class isn't available yet.";
-  currentTurn = null;
+  gameOverMessage = !classInfo
+    ? "This class isn't available yet."
+    : deckError
+      ? "This deck can't be used: " + deckError
+      : null;
+  setPhase(gameOverMessage ? "over" : "dealing");
 
   const pending = selectedProfile?.paths?.pendingAdventure;
 
@@ -557,10 +598,21 @@ function getBattleDeck() {
 
 function buildDeck() {
   deck = [];
+  deckError = null;
 
   if (!classInfo) return;
 
   const battleDeck = getBattleDeck();
+
+  // A real fight needs a legal 40-card deck: reject it instead of quietly
+  // fixing it. (The scripted tutorial deck is the only exception.)
+  if (!tutorialMode) {
+    deckError = getBattleDeckError(battleDeck);
+    if (deckError) {
+      console.warn("Rejected deck:", deckError);
+      return;
+    }
+  }
 
   for (const id of battleDeck.cards) {
     const ability = classInfo.abilities.find(a => a.id === id);
@@ -575,29 +627,46 @@ function buildDeck() {
       continue;
     }
 
+    // Only reachable in the tutorial (real decks were validated above).
     console.warn("Unknown card in deck:", id);
   }
   if (!tutorialMode) {
-    shuffle(deck, true); // the tutorial keeps its scripted order
+    bossAIShuffle(deck, playerRng); // the tutorial keeps its scripted order
   }
 }
 
-function drawCard() {
-  if (deck.length === 0) {
-    if (discard.length === 0) {
-      return;
-    }
-    // Reshuffle: the discard pile becomes the new deck
-    deck = discard;
-    discard = [];
-    shuffle(deck, true);
-
-    // The used cards fly from the discard pile to the deck,
-    // and the new card is drawn once they land
-    effects.push(new SwirlShuffle(deckPile, () => takeTopCard(), discardPile));
-    return;
+// Returns a message if the deck cannot be used for this fight, or null.
+function getBattleDeckError(battleDeck) {
+  if (!battleDeck || !Array.isArray(battleDeck.cards)) return "No deck.";
+  if (battleDeck.classId && battleDeck.classId !== activeClassId) {
+    return "This deck belongs to a different class.";
   }
 
+  for (const id of battleDeck.cards) {
+    const ability = classInfo.abilities.find(a => a.id === id);
+    if (ability) {
+      if (!getCombatAbilityFunction(activeClassId, id)) {
+        return "Card " + ability.name + " has no ability yet.";
+      }
+      continue;
+    }
+    if (!getEnergyCard(id)) return "Unknown card: " + id;
+  }
+
+  if (typeof validateFullDeck === "function") {
+    const validation = validateFullDeck(
+      battleDeck,
+      (selectedProfile && selectedProfile.achievements) || []
+    );
+    if (!validation.valid) return validation.errors[0] || "Invalid deck.";
+  }
+  return null;
+}
+
+// Cards are only drawn from the deck. The discard pile is shuffled back in
+// at the end of each round (startNextRound), never in the middle of a turn.
+// If the deck is empty, nothing is drawn.
+function drawCard() {
   takeTopCard();
 }
 
@@ -622,6 +691,13 @@ function dealCards() {
     drawCard();
     cardsToDeal--;
     dealTimer = DEAL_DELAY;
+
+    // The last card of the deal (or the round's refill) is out:
+    // the player's turn starts.
+    if (cardsToDeal === 0 &&
+        (combatPhase === "dealing" || combatPhase === "roundEnd")) {
+      setPhase("playerAction");
+    }
   }
   
   
@@ -717,9 +793,12 @@ function draw() {
   for (const card of hand) {
     if (card !== draggedCard && card !== selectedCard) {
       card.update();
+      if (discardSelection.has(card)) drawCardGlow(card, DISCARD_GLOW);
       card.draw();
     }
   }
+
+  drawDiscardPanel();
 
   for (const e of effects) {
     e.update();
@@ -766,11 +845,15 @@ function draw() {
   // The selected card is drawn on top of everything else
   if (selectedCard && selectedCard !== draggedCard) {
     selectedCard.update();
-    if (canPlayCard(selectedCard)) {
+    if (discardSelection.has(selectedCard)) {
+      drawCardGlow(selectedCard, DISCARD_GLOW);
+    } else if (canPlayCard(selectedCard)) {
       drawCardGlow(selectedCard, getGlowColor(selectedCard));
     }
     selectedCard.draw();
   }
+
+  drawDiscardMarks();
 
   if (draggedCard) {
     draggedCard.update();
@@ -796,14 +879,18 @@ function draw() {
 
 // ---------- Turns and actions ----------
 
+function setPhase(phase) {
+  combatPhase = phase;
+}
+
 // The End Turn button works only on the player's turn while nothing is animating
 function canUseButtons() {
-  return currentTurn === "player" && !busy && !gameOverMessage;
+  return combatPhase === "playerAction" && !busy && !gameOverMessage;
 }
 
 // Cards can be played except during the enemy's turn or an animation
 function canMoveCards() {
-  return currentTurn !== "enemy" && !busy && !gameOverMessage && cardsToDeal === 0;
+  return combatPhase === "playerAction" && !busy && !gameOverMessage && cardsToDeal === 0;
 }
 
 // Playing a card also needs a free spot in the arena
@@ -818,16 +905,21 @@ function canPlayCard(card) {
   return board.length < MAX_BOARD;
 }
 
+// Effective Energy cost: Bunny combo discount and Rapid Energy / Ancient
+// Instinct (next combat card costs less), never below 0.
 function getCardCost(card) {
-  if (activeClassId === "bunny" && card.type === "combat") {
-    return bunnyCost(player, card.data);
+  let cost = activeClassId === "bunny" && card.type === "combat"
+    ? bunnyCost(player, card.data)
+    : card.data.energyCost ?? 1;
+  if (card.type === "combat") {
+    cost -= player.nextCombatCostReduction ?? 0;
   }
-  return card.data.energyCost ?? 1;
+  return Math.max(0, cost);
 }
 
 // Any arena card can attack on player's turn while nothing is animating
 function canAim(card) {
-  return currentTurn === "player" && board.includes(card) && player.energy >= getCardCost(card) && !busy && !gameOverMessage;
+  return combatPhase === "playerAction" && board.includes(card) && player.energy >= getCardCost(card) && !busy && !gameOverMessage;
 }
 
 function syncPlayerBar() {
@@ -836,12 +928,20 @@ function syncPlayerBar() {
   }
 }
 
+// Attack from the plain (non-boss) enemy, used by Normal Battle and the
+// tutorial. Same rules as boss attacks: Roar and Unbreakable add together,
+// then Bear Hug / Protective subtract, then Armor; Counter Claw strikes back.
 function hitPlayer(amount) {
-  amount = amount * (enemy.nextAttackMultiplier ?? 1) - (enemy.nextAttackReduction ?? 0);
+  const percentage =
+    Math.round(((enemy.nextAttackMultiplier ?? 1) - 1) * 100) +
+    Math.round(((player.damageReductionMultiplier ?? 1) - 1) * 100);
+  amount = Math.floor(amount * Math.max(0, 100 + percentage) / 100) -
+    (enemy.nextAttackReduction ?? 0);
   enemy.nextAttackMultiplier = 1;
   enemy.nextAttackReduction = 0;
 
   const sanityBefore = player.sanity;
+  const armorBefore = player.armor ?? 0;
 
   dealBearDamage(player, Math.max(0, amount));
 
@@ -851,13 +951,19 @@ function hitPlayer(amount) {
 
   playerSanity.hitTimer = FLASH_FRAMES;
   syncPlayerBar();
+
+  if (player.sanity < sanityBefore || (player.armor ?? 0) < armorBefore) {
+    triggerCounterClaw();
+  }
 }
 
 function getBunnyContext(card) {
   const combo = player.combo ?? 0;
   let overcharge = 0;
 
-  if (card.data.overcharge && getCardCost(card) === 0) {
+  // Use the cost actually paid (a Rapid Energy discount is already used up).
+  const cost = Number.isFinite(card.paidCost) ? card.paidCost : getCardCost(card);
+  if (card.data.overcharge && cost === 0) {
     overcharge = player.energy;
     player.energy = 0;
   }
@@ -888,20 +994,29 @@ function useCardAbility(card) {
   const ability = getCombatAbilityFunction(activeClassId, card.data.id);
 
   if (!ability) {
+    // Decks are validated before the fight, so this should never happen.
+    // Never invent damage for a card without an ability.
     console.warn("No ability found for card:", card.data.id);
-    const sanityBefore = enemy.sanity;
-    enemy.takeDamage(ATTACK_DAMAGE);
-
-    if (enemy.sanity < sanityBefore) {
-      SoundEffects.damage();
-    }
-
-    return;
+    logEvent(card.name + " has no ability and did nothing", ENEMY_LOG_COLOR);
+    return { preMitigationDamage: 0, sanityDamage: 0, armorAbsorbed: 0 };
   }
 
   const sanityBefore = enemy.sanity;
+  const enemyArmorBefore = enemy.armor ?? 0;
   const playerSanityBefore = player.sanity;
   const playerArmorBefore = player.armor ?? 0;
+  const bleedBefore = enemy.bleed ?? 0;
+  const poisonBefore = enemy.poison ?? 0;
+
+  // Hunter Energy: +damage on the next attack, only if this card costs enough.
+  const hunterBonus = player.hunterBonus ?? 0;
+  const hunterEligible = hunterBonus > 0 &&
+    (card.data.energyCost ?? 1) >= (player.hunterMinCost ?? 2);
+  if (hunterEligible) {
+    player.nextAttackBonus = (player.nextAttackBonus ?? 0) + hunterBonus;
+  }
+  const flatBonusBefore = player.nextAttackBonus ?? 0;
+
   // Adventure damage, healing and armor modifiers are applied inside the
   // shared ability helpers (bearAttack, healBear, gainBearArmor), once.
   if (activeClassId === "bunny") {
@@ -914,6 +1029,21 @@ function useCardAbility(card) {
   const preMitigationDamage = Math.max(
     0, sanityBefore - enemy.sanity
   );
+
+  // Was this card an attack? (it dealt damage, or used up the flat bonus)
+  const wasAttack = preMitigationDamage > 0 ||
+    (enemy.armor ?? 0) < enemyArmorBefore ||
+    (flatBonusBefore !== 0 && (player.nextAttackBonus ?? 0) === 0);
+  if (wasAttack) {
+    player.hunterBonus = 0; // Hunter Energy is used by the next attack either way
+  } else if (hunterEligible) {
+    // Not an attack: take the Hunter bonus back out and keep it waiting.
+    player.nextAttackBonus = (player.nextAttackBonus ?? 0) - hunterBonus;
+  }
+
+  // Bleeding Energy / Venom Energy: the next Bleed or Poison applied gets more.
+  if ((enemy.bleed ?? 0) > bleedBefore) addNextBleedBonus();
+  if ((enemy.poison ?? 0) > poisonBefore) addNextPoisonBonus();
 
   if (enemyAIContext) { // visible player actions the enemy AI may learn from
     const attempted = sanityBefore - enemy.sanity;
@@ -950,7 +1080,26 @@ function useCardAbility(card) {
   }
   syncPlayerBar();
 
-  return { preMitigationDamage };
+  return {
+    preMitigationDamage,
+    sanityDamage: Math.max(0, sanityBefore - enemy.sanity),
+    armorAbsorbed: Math.max(0, enemyArmorBefore - (enemy.armor ?? 0))
+  };
+}
+
+function addNextBleedBonus() {
+  const bonus = player.nextBleedBonus ?? 0;
+  if (bonus <= 0) return;
+  enemy.bleed = (enemy.bleed ?? 0) + bonus;
+  player.nextBleedBonus = 0;
+}
+
+function addNextPoisonBonus() {
+  const bonus = player.nextPoisonBonus ?? 0;
+  if (bonus <= 0) return;
+  enemy.poison = (enemy.poison ?? 0) + bonus;
+  enemy.poisonAddedThisRound = true;
+  player.nextPoisonBonus = 0;
 }
 
 // Fires an orb at the target, damage lands on the impact, then the turn passes
@@ -970,6 +1119,8 @@ function performAttack(actor) {
       const spot = getNextEnergyTarget();
       effects.push(new CrystalShatter(spot.x, spot.y));
     }
+    player.nextCombatCostReduction = 0; // the discount is used by this card
+    actor.paidCost = cost;
   }
   busy = true;
 
@@ -1029,7 +1180,10 @@ function performAttack(actor) {
     const damage = sanityBefore - target.sanity;
 
     if (actor.side === "player") {
-      logEvent(actor.name + ": " + describeResult(before), GOLD);
+      let line = actor.name + ": " + describeResult(before);
+      const blockedByArmor = before.enemyArmor - (enemy.armor ?? 0);
+      if (blockedByArmor > 0) line += " (" + blockedByArmor + " blocked by Armor)";
+      logEvent(line, GOLD);
     } else {
       const blocked = before.armor - (player.armor ?? 0);
       let line = damage > 0 ? "Enemy hit you for " + damage : "Enemy attacked, no damage";
@@ -1060,13 +1214,52 @@ function performAttack(actor) {
       ));
 
       discardCard(actor);
-      drawCard();
       tutorialEvent("attack");
       tutorialEvent("use:" + actor.data.id);
+
+      // The player keeps their turn: play more cards or press End Turn.
+      busy = false;
+      if (checkCombatEnd()) return;
+
+      // Winter Slumber ends the action phase: straight to discard selection.
+      if (player.endCombatPhase) {
+        player.endCombatPhase = false;
+        openDiscardPhase(true);
+      }
+      return;
     }
 
     endTurn();
   }));
+}
+
+// Ends the fight (or brings in the next path enemy) once someone reaches
+// zero Sanity. Returns true when the fight is over. Called right after every
+// action, so a lethal hit never waits for End Turn.
+function checkCombatEnd() {
+  if (gameOverMessage) return true;
+
+  if (enemy.sanity <= 0) {
+    // Preserve the existing sequence of path enemies.
+    if (
+      pathCombatNodeId &&
+      pathCombatEnemyIndex + 1 < pathCombatEnemies.length
+    ) {
+      pathCombatEnemyIndex++;
+      enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
+      return false;
+    }
+    finishCombat("won");
+    return true;
+  }
+
+  // Reaching zero Sanity means the entire run is lost.
+  if (player.sanity <= 0) {
+    finishCombat("lost");
+    return true;
+  }
+
+  return false;
 }
 
 // Enemy turn: a short pause, then the enemy acts. Any restart, defeat or
@@ -1123,6 +1316,9 @@ function performBossTurn() {
   }
 
   const actionToken = combatActionToken;
+  const saved = applyEnemyAttackModifiers();
+  let attacked = false; // did the enemy play a combat card?
+  let wasHit = false;   // did that attack cost the player Armor or Sanity?
   executeEnemyTurn({
     profile: activeBoss,
     boss: enemy,
@@ -1133,11 +1329,93 @@ function performBossTurn() {
     // Lethal (either side), restart or abandonment stops remaining actions.
     isTerminal: () => actionToken !== combatActionToken ||
       Boolean(gameOverMessage) || player.sanity <= 0 || enemy.sanity <= 0,
-    onAction: revealEnemyAction
+    onAction: action => {
+      if (action.type === "combat") {
+        attacked = true;
+        const before = action.playerBefore;
+        wasHit = (before.sanity ?? 0) + (before.armor ?? 0) >
+          (player.sanity ?? 0) + (player.armor ?? 0);
+        // Fix an armor-piercing hit before it is logged, so the log shows
+        // the damage the player really took.
+        applyPiercingReduction(saved, Math.max(0, (before.sanity ?? 0) - (player.sanity ?? 0)));
+      }
+      revealEnemyAction(action);
+    }
   });
   if (actionToken !== combatActionToken) return;
+  settleEnemyAttackModifiers(saved, attacked);
+  if (attacked && wasHit) triggerCounterClaw();
   syncPlayerBar();
   endTurn();
+}
+
+// Roar and Bear Hug (and Protective Energy) weaken the enemy's next attack;
+// Unbreakable lowers the damage the player takes. Every boss damage helper
+// already reads player.damageReductionMultiplier, so for the enemy's turn:
+// - the percentages are added together (#39 additive rule) into that value;
+// - the flat reduction becomes temporary Armor that absorbs damage before
+//   the player's real Armor (the same result as subtracting it first).
+// The boss files are not changed. settleEnemyAttackModifiers() undoes this.
+function applyEnemyAttackModifiers() {
+  const saved = {
+    reductionMultiplier: player.damageReductionMultiplier ?? 1,
+    enemyMultiplier: enemy.nextAttackMultiplier ?? 1,
+    flatReduction: Math.max(0, enemy.nextAttackReduction ?? 0),
+    armor: player.armor ?? 0
+  };
+
+  const percentage =
+    Math.round((saved.reductionMultiplier - 1) * 100) +
+    Math.round((saved.enemyMultiplier - 1) * 100);
+  player.damageReductionMultiplier = Math.max(0, 1 + percentage / 100);
+
+  // Owl and Wolf helpers also read the enemy's own multiplier: clear it so
+  // Roar is not applied twice.
+  enemy.nextAttackMultiplier = 1;
+  enemy.nextAttackReduction = 0;
+  player.armor = saved.armor + saved.flatReduction;
+  return saved;
+}
+
+// An armor-piercing attack skips Armor, so the temporary Armor (the flat
+// reduction) could not absorb it: give back up to the unused reduction from
+// the Sanity it took, and use up that much of the temporary Armor.
+function applyPiercingReduction(saved, sanityLost) {
+  const unusedReduction = Math.max(0, (player.armor ?? 0) - saved.armor);
+  if (unusedReduction <= 0 || sanityLost <= 0 || player.sanity <= 0) return;
+  const refund = Math.min(unusedReduction, sanityLost);
+  player.sanity = Math.min(player.maxSanity, player.sanity + refund);
+  player.armor -= refund;
+}
+
+function settleEnemyAttackModifiers(saved, attacked) {
+  // Temporary Armor is used up first; whatever is left of it disappears.
+  player.armor = Math.min(saved.armor, player.armor ?? 0);
+  player.damageReductionMultiplier = saved.reductionMultiplier; // Unbreakable stays for the round
+
+  if (!attacked) {
+    // No attack this turn: the weakening waits for the enemy's next attack.
+    enemy.nextAttackMultiplier = saved.enemyMultiplier;
+    enemy.nextAttackReduction = saved.flatReduction;
+  }
+}
+
+// Counter Claw: after the enemy's attack lands, strike back once.
+// Counter damage never triggers another counter.
+function triggerCounterClaw() {
+  if (!player.counterReady || player.sanity <= 0 || enemy.sanity <= 0) return;
+
+  player.counterReady = false;
+  const amount = resolveBossIncomingAttack(player.counterDamage ?? 20);
+  const before = enemy.sanity;
+  dealBearDamage(enemy, amount);
+  const dealt = before - enemy.sanity;
+
+  logEvent("Counter Claw struck back for " + dealt, GOLD);
+  if (dealt > 0) {
+    enemy.hitTimer = FLASH_FRAMES;
+    effects.push(new FloatingText("-" + dealt, enemy.x, enemy.y, [255, 70, 70], 30));
+  }
 }
 
 // Visible status changes caused by one enemy action, for the battle log.
@@ -1292,6 +1570,24 @@ function endRound() {
     if (enemyHandState) {
       enemyHandEndRound(enemyHandState, enemyRng);
     }
+
+    // 4. Energy does not carry over, for either side. The only exceptions are
+    //    Reserve Energy (keep up to its amount) and Patient Energy (+1 next round).
+    const carried = Math.min(player.energy ?? 0, player.carryEnergy ?? 0);
+    player.energy = Math.min(MAX_ENERGY, carried + (player.nextRoundEnergy ?? 0));
+    player.carryEnergy = 0;
+    player.nextRoundEnergy = 0;
+    enemy.energy = 0;
+
+    // 5. Round-limited Bear effects: Unbreakable lasts one round, and an
+    //    unused Counter Claw is disarmed.
+    if ((player.damageReductionRounds ?? 0) > 0) {
+      player.damageReductionRounds--;
+      if (player.damageReductionRounds === 0) {
+        player.damageReductionMultiplier = 1;
+      }
+    }
+    player.counterReady = false;
   } finally {
     showStatusDamage(enemy, enemyBefore - enemy.sanity);
     showStatusDamage(playerSanity, playerBefore - player.sanity);
@@ -1324,118 +1620,247 @@ function showStatusDamage(target, amount) {
 }
 
 // Checks for a winner, then passes the turn to the other side
-// function endTurn() {
-//   const enemyJustActed = currentTurn === "enemy";
-
-//   if (enemyJustActed) {
-//     endRound();
-//   }
-
-//   if (enemy.sanity <= 0) {
-//     if (pathCombatNodeId && pathCombatEnemyIndex + 1 < pathCombatEnemies.length) {
-//       pathCombatEnemyIndex++;
-//       enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
-//     } else {
-//       gameOverMessage = pathBossNodeId
-//         ? "Boss defeated! You win."
-//         : pathCombatNodeId
-//           ? "The encounter is defeated! You win."
-//           : activeBoss
-//             ? activeBoss.definition.name + " was defeated! You win."
-//             : "Enemy went insane! You win.";
-//       tutorialEvent("win");
-//     }
-//   } else if (player.sanity <= 0) {
-//     gameOverMessage = "You lost your mind... Returning to checkpoint.";
-//   }
-
-//   if (currentTurn === "player") {
-//     currentTurn = "enemy";
-//   } else {
-//     currentTurn = "player";
-//   }
-//   busy = false;
-
-//   if (enemyJustActed) {
-//     tutorialEvent("enemyTurnDone");
-//   }
-
-//   // The enemy acts on its own...
-//   if (currentTurn === "enemy" && !gameOverMessage && enemy.sanity > 0) {
-//     startEnemyTurn();
-//   }
-// }
-
 function endTurn() {
   if (gameOverMessage) return;
 
-  const enemyJustActed = currentTurn === "enemy";
+  const enemyJustActed = combatPhase === "enemyAction";
+  const playerJustActed =
+    combatPhase === "playerAction" || combatPhase === "playerDiscard";
 
-  if (currentTurn === "player" && activeBoss && activeBoss.endPlayerTurn) {
+  if (playerJustActed && activeBoss && activeBoss.endPlayerTurn) {
     // End of the player's turn: effects that last for "the player's next
     // turn" (Withering, healing reduction, the enemy's Flight) expire now.
     activeBoss.endPlayerTurn(enemy, player);
   }
 
-  if (enemyJustActed) {
-    endRound();
+  // A lethal action ends the fight before any periodic effect resolves.
+  if (checkCombatEnd()) return;
 
-    // The player has lost the entire adventure.
-    if (player.sanity <= 0) {
-      finishCombat("lost");
-      return;
-    }
-  }
-
-  // The current enemy has been defeated.
-  if (enemy.sanity <= 0) {
-
-    // Preserve the existing sequence of path enemies.
-    if (
-      pathCombatNodeId &&
-      pathCombatEnemyIndex + 1 < pathCombatEnemies.length
-    ) {
-      pathCombatEnemyIndex++;
-
-      enemy = createPathCombatEnemy(
-        pathCombatEnemies[pathCombatEnemyIndex]
-      );
-
-    } else {
-      // The final enemy has been defeated.
-      finishCombat("won");
-      return;
-    }
-  }
-
-  // Reaching zero Sanity means the entire run is lost.
-  if (player.sanity <= 0) {
-    finishCombat("lost");
+  // Player's turn is over: the enemy acts.
+  if (playerJustActed) {
+    AchievementCombat.resetTurn();
+    setPhase("enemyAction");
+    busy = false;
+    startEnemyTurn();
     return;
   }
 
-  // Only continue if the battle is still active.
-  if (currentTurn === "player") {
-    AchievementCombat.resetTurn();
-    currentTurn = "enemy";
-  } else {
-    currentTurn = "player";
+  // The enemy has acted: periodic effects and resets, then the next round.
+  if (enemyJustActed) {
+    endRound();
+    if (checkCombatEnd()) return;
   }
 
   busy = false;
-
   if (enemyJustActed) {
     tutorialEvent("enemyTurnDone");
   }
+  startNextRound();
+}
 
-  if (
-    currentTurn === "enemy" &&
-    !gameOverMessage &&
-    enemy.sanity > 0 &&
-    player.sanity > 0
-  ) {
-    startEnemyTurn();
+// End of round, part 2: the discard pile goes back into the deck, the deck
+// is shuffled (even if it was not empty), and the hand is refilled to seven.
+// Cards kept in hand stay; only the missing slots are drawn. The player's
+// next turn starts when the last card is dealt (see dealCards).
+function startNextRound() {
+  setPhase("roundEnd");
+
+  const recycled = discard.splice(0);
+  if (tutorialMode) {
+    // The tutorial keeps its scripted order: used cards go to the bottom.
+    deck.unshift(...recycled);
+  } else {
+    deck.push(...recycled);
+    bossAIShuffle(deck, playerRng);
   }
+
+  const actionToken = combatActionToken;
+  const refill = () => {
+    if (actionToken !== combatActionToken || gameOverMessage) return;
+    cardsToDeal = Math.max(0, START_HAND_SIZE - hand.length);
+    dealTimer = 0;
+    if (cardsToDeal === 0) setPhase("playerAction");
+  };
+
+  if (recycled.length > 0) {
+    // The used cards fly from the discard pile to the deck first.
+    effects.push(new SwirlShuffle(deckPile, refill, discardPile));
+  } else {
+    refill();
+  }
+}
+
+// ---------- Discard phase ----------
+
+// End Turn (or Winter Slumber): arena cards go back to the hand, then the
+// player picks cards to discard (Confirm), keeps everything (Skip) or goes
+// back to playing cards (Cancel, not after Winter Slumber).
+function openDiscardPhase(forced = false) {
+  if (combatPhase !== "playerAction" || gameOverMessage) return;
+
+  cardsReturnedFromArena = [...board];
+  for (const card of board) {
+    hand.push(card);
+  }
+  board = [];
+  aimingCard = null;
+  discardSelection = new Set();
+  discardForced = forced;
+  setPhase("playerDiscard");
+  layoutHand();
+  tutorialEvent("openDiscard");
+}
+
+function toggleDiscardSelection(card) {
+  if (discardSelection.has(card)) {
+    discardSelection.delete(card);
+  } else {
+    discardSelection.add(card);
+  }
+}
+
+function confirmDiscardPhase() {
+  if (combatPhase !== "playerDiscard") return;
+
+  const chosen = hand.filter(card => discardSelection.has(card));
+  for (const card of chosen) {
+    hand.splice(hand.indexOf(card), 1);
+    discard.push(card);
+    effects.push(new CardShatter(
+      card,
+      discardPile.x,
+      discardPile.y,
+      [150, 120, 200]
+    ));
+  }
+  if (chosen.length > 0) {
+    logEvent(
+      "You discarded " + chosen.length + " card" + (chosen.length === 1 ? "" : "s"),
+      CREAM
+    );
+  }
+  finishDiscardPhase();
+}
+
+function skipDiscardPhase() {
+  if (combatPhase !== "playerDiscard") return;
+  discardSelection = new Set();
+  finishDiscardPhase();
+}
+
+function cancelDiscardPhase() {
+  if (combatPhase !== "playerDiscard" || discardForced) return;
+
+  // Put the arena cards back exactly as they were.
+  for (const card of cardsReturnedFromArena) {
+    const index = hand.indexOf(card);
+    if (index === -1) continue;
+    hand.splice(index, 1);
+    board.push(card);
+    card.targetW = BOARD_W;
+    card.targetH = BOARD_H;
+  }
+  cardsReturnedFromArena = [];
+  discardSelection = new Set();
+  setPhase("playerAction");
+  layoutBoard();
+  layoutHand();
+}
+
+function finishDiscardPhase() {
+  discardSelection = new Set();
+  cardsReturnedFromArena = [];
+  discardForced = false;
+  layoutHand();
+  tutorialEvent("discardDone");
+  logEvent("You ended your turn", CREAM);
+  endTurn();
+}
+
+function isDiscardButtonEnabled(button) {
+  if (combatPhase !== "playerDiscard" || busy) return false;
+  if (button.action === "confirmDiscard") return discardSelection.size > 0;
+  if (button.action === "cancelDiscard") return !discardForced;
+  return true;
+}
+
+// Clicks during the discard phase: the three buttons, or a hand card to
+// select or unselect it.
+function discardMousePressed() {
+  for (const b of discardButtons) {
+    if (!b.contains(mouseX, mouseY) || !isDiscardButtonEnabled(b)) continue;
+    SoundEffects.button();
+    if (b.action === "confirmDiscard") confirmDiscardPhase();
+    else if (b.action === "skipDiscard") skipDiscardPhase();
+    else cancelDiscardPhase();
+    return;
+  }
+
+  if (busy) return;
+  const card = selectedCard && isOverHandCard(selectedCard)
+    ? selectedCard
+    : hand.find(c => isOverHandCard(c));
+  if (card) {
+    toggleDiscardSelection(card);
+    SoundEffects.card();
+  }
+}
+
+// Panel with instructions and the three buttons, in the empty arena.
+function drawDiscardPanel() {
+  if (combatPhase !== "playerDiscard") return;
+
+  push();
+  rectMode(CENTER);
+  fill(32, 18, 42, 225);
+  stroke(GOLD);
+  strokeWeight(2);
+  rect(arena.x, arena.y, 380, 120, 10);
+
+  noStroke();
+  fill(CREAM);
+  textAlign(CENTER, CENTER);
+  textStyle(BOLD);
+  textSize(16);
+  const count = discardSelection.size;
+  text(
+    discardForced ? "Winter Slumber: your actions are over" : "Choose cards to discard",
+    arena.x, arena.y - 38
+  );
+  textStyle(NORMAL);
+  textSize(13);
+  text(
+    count === 0
+      ? "Click cards in your hand. Kept cards stay for next round."
+      : count + " card" + (count === 1 ? "" : "s") + " selected",
+    arena.x, arena.y - 14
+  );
+  pop();
+
+  for (const b of discardButtons) {
+    b.draw(isDiscardButtonEnabled(b));
+  }
+}
+
+// A clear "DISCARD" tag over each selected card (not color alone).
+function drawDiscardMarks() {
+  if (combatPhase !== "playerDiscard" || discardSelection.size === 0) return;
+
+  push();
+  textAlign(CENTER, CENTER);
+  textStyle(BOLD);
+  textSize(12);
+  for (const card of discardSelection) {
+    const x = card.x;
+    const y = card.y - card.h / 2 - 12;
+    rectMode(CENTER);
+    noStroke();
+    fill(150, 30, 40, 230);
+    rect(x, y, 70, 18, 5);
+    fill(CREAM);
+    text("DISCARD", x, y);
+  }
+  pop();
 }
 
 function finishCombat(outcome) {
@@ -1484,6 +1909,7 @@ function finishCombat(outcome) {
   AchievementCombat.stop();
 
   // Stop ongoing combat actions.
+  setPhase("over");
   busy = false;
 }
 
@@ -1547,8 +1973,10 @@ function drawTurnText() {
   if (gameOverMessage) return;
 
   let message;
-  if (currentTurn === null) message = "Drag a card into the arena to begin";
-  else if (currentTurn === "enemy") message = activeBoss
+  if (combatPhase === "dealing") message = "Shuffling the deck...";
+  else if (combatPhase === "playerDiscard") message = "Choose cards to discard";
+  else if (combatPhase === "roundEnd") message = "End of round";
+  else if (combatPhase === "enemyAction") message = activeBoss
     ? (enemy.isPathMinion ? enemy.name : activeBoss.definition.name) + "'s turn"
     : "Enemy's turn";
   else if (board.length === 0) message = "Your turn: play a card";
@@ -1590,6 +2018,12 @@ function mousePressed() {
     return;
   }
 
+  // Discard phase: only card selection and the discard buttons respond.
+  if (combatPhase === "playerDiscard") {
+    discardMousePressed();
+    return;
+  }
+
   // Press on the enlarged hand card: start dragging it
   if (selectedCard && isOverHandCard(selectedCard)) {
     draggedCard = selectedCard;
@@ -1603,7 +2037,7 @@ function mousePressed() {
 
   // Pressing an arena card starts aiming
   for (const card of board) {
-    if (currentTurn === "player" && !busy && !gameOverMessage && player.energy < getCardCost(card) && card.contains(mouseX, mouseY)) {
+    if (combatPhase === "playerAction" && !busy && !gameOverMessage && player.energy < getCardCost(card) && card.contains(mouseX, mouseY)) {
       effects.push(new FloatingText(
         "Needs " + getCardCost(card) + " energy!",
         card.x,
@@ -1622,8 +2056,7 @@ function mousePressed() {
   // End Turn button
   for (const b of buttons) {
     if (b.contains(mouseX, mouseY) && canUseButtons()) {
-      logEvent("You ended your turn", CREAM);
-      endTurn();
+      openDiscardPhase();
       return;
     }
   }
@@ -1728,11 +2161,6 @@ function playCard(card) {
 
   if (selectedCard === card) {
     selectedCard = null;
-  }
-
-  // Either card type can start the battle.
-  if (currentTurn === null) {
-    currentTurn = "player";
   }
 
   if (card.type === "energy") {
@@ -1981,6 +2409,10 @@ function getCursorMode() {
     if (b.contains(mouseX, mouseY) && canUseButtons()) return "hover";
   }
 
+  for (const b of discardButtons) {
+    if (b.contains(mouseX, mouseY) && isDiscardButtonEnabled(b)) return "hover";
+  }
+
   if (gameOverMessage && !tutorialMode && !isAdventureCombat() &&
       restartButton.contains(mouseX, mouseY)) return "hover";
 
@@ -2079,6 +2511,33 @@ function applyEnergyEffect(effect) {
 
     case "applyPoison":
       bunnyPoison(enemy, effect.amount);
+      addNextPoisonBonus();
+      break;
+
+    case "nextBleedBonus":      // Bleeding Energy: next Bleed +2
+      player.nextBleedBonus = (player.nextBleedBonus ?? 0) + effect.amount;
+      break;
+
+    case "nextPoisonBonus":     // Venom Energy: next Poison +2
+      player.nextPoisonBonus = (player.nextPoisonBonus ?? 0) + effect.amount;
+      break;
+
+    case "reduceNextCombatCost": // Rapid Energy, Ancient Instinct: next combat card -1 (min 0)
+      player.nextCombatCostReduction =
+        (player.nextCombatCostReduction ?? 0) + effect.amount;
+      break;
+
+    case "carryEnergy":         // Reserve Energy: keep up to 1 unspent Energy next round
+      player.carryEnergy = (player.carryEnergy ?? 0) + effect.amount;
+      break;
+
+    case "nextRoundEnergy":     // Patient Energy: +1 Energy at the start of next round
+      player.nextRoundEnergy = (player.nextRoundEnergy ?? 0) + effect.amount;
+      break;
+
+    case "conditionalNextAttackDamage": // Hunter Energy: next attack +8 if it costs 2+
+      player.hunterBonus = (player.hunterBonus ?? 0) + effect.amount;
+      player.hunterMinCost = effect.condition?.value ?? 2;
       break;
 
     case "nextPackmateDamage":
@@ -2121,20 +2580,44 @@ function playEnergyCard(card) {
     const trackAchievement = AchievementCombat.beginAction();
     const before = captureState();
 
-    player.energy = Math.min(player.energy + card.data.energyProvided, MAX_ENERGY);
-
-    const achievementEnergyGenerated = Math.max(
-      0, player.energy - before.energy
-    );
     if (activeClassId === "bunny") {
       bunnyRecordEnergyCard(player);
     }
 
     const playerBefore = player.sanity;
     const enemyBefore = enemy.sanity;
+    let achievementEnergyGenerated = 0;
 
     try {
-      applyEnergyEffect(card.data.effect);
+      // One resolution of the card: its Energy, then its secondary effect.
+      const resolveEnergyCard = () => {
+        player.energy = Math.min(player.energy + card.data.energyProvided, MAX_ENERGY);
+        applyEnergyEffect(card.data.effect);
+      };
+
+      if (activeClassId === "wolf" && typeof wolfReplicateEnergy === "function") {
+        // Packmates repeat the whole card (Energy first, so it can be spent).
+        const copies = wolfReplicateEnergy(player, resolveEnergyCard);
+        if (copies > 0 && typeof emitAchievementEvent === "function") {
+          emitAchievementEvent("packmatesResolved", {
+            actor: player,
+            target: enemy,
+            copies,
+            healing: 0,
+            abilityType: "energy"
+          });
+        }
+        if (copies > 0) {
+          logEvent(
+            card.name + " repeated by " + copies + " packmate" + (copies === 1 ? "" : "s"),
+            ENERGY_LOG_COLOR
+          );
+        }
+      } else {
+        resolveEnergyCard();
+      }
+
+      achievementEnergyGenerated = Math.max(0, player.energy - before.energy);
 
       if (trackAchievement) {
         AchievementCombat.cardResolved({
@@ -2163,7 +2646,6 @@ function playEnergyCard(card) {
     tutorialEvent("playEnergy");
 
     discard.push(card);
-    drawCard();
 
     busy = false;
   });
@@ -2199,6 +2681,7 @@ function nerfSnapshot() {
 function captureState() {
   return {
     enemySanity: enemy.sanity,
+    enemyArmor: enemy.armor ?? 0,
     sanity: player.sanity,
     armor: player.armor ?? 0,
     energy: player.energy,

@@ -14,9 +14,11 @@ function corruptedOwlDamageMultiplier(boss) {
 function corruptedOwlDealDamage(boss, target, amount, ignoreArmor = false) {
   // Minion Incomplete Corruption scales once, before modifiers and armor.
   let damage = Math.max(0, amount) * corruptedIncomingScale(target);
-  damage *= corruptedOwlDamageMultiplier(boss);
-  damage *= boss.nextAttackMultiplier ?? 1;
-  damage *= target.damageReductionMultiplier ?? 1;
+  damage *= corruptedAdditiveScale(
+    corruptedOwlDamageMultiplier(boss),
+    boss.nextAttackMultiplier ?? 1,
+    target.damageReductionMultiplier ?? 1
+  );
   damage = Math.max(0, Math.floor(damage));
   const absorbed = ignoreArmor ? 0 : Math.min(Math.max(0, target.armor ?? 0), damage);
   target.armor = Math.max(0, (target.armor ?? 0) - absorbed);

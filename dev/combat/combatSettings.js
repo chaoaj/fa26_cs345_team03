@@ -114,7 +114,7 @@ const CombatSettings = (() => {
 
   function canPause() {
     return !busy &&
-           currentTurn !== "enemy" &&
+           combatPhase !== "enemyAction" &&
            cardsToDeal === 0 &&
            effects.length === 0 &&
            !draggedCard &&

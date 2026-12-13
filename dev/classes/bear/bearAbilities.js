@@ -98,34 +98,37 @@ function applyBearBleed(target, amount) {
 // ordinaryPercentage lets callers (e.g. Owl Insight) contribute a percentage
 // bonus to the same additive stage as Primal Fury and adventure damage.
 function bearAttack(player, target, damage, ordinaryPercentage = 0) {
-  let total = damage;
-
-  // Charge adds flat damage to the next attack (before percentages).
-  if (player.nextAttackBonus > 0) {
-    total += player.nextAttackBonus;
-    player.nextAttackBonus = 0;
-  }
+  // 1. Every percentage modifier adds into one total.
+  let percentage = Number.isFinite(ordinaryPercentage) ? ordinaryPercentage : 0;
 
   // Primal Fury strengthens the next 2 attacks (+50%).
-  let percentage = Number.isFinite(ordinaryPercentage) ? ordinaryPercentage : 0;
   if (player.furyAttacks > 0) {
     percentage += 50;
     player.furyAttacks--;
   }
 
-  // All percentage modifiers add together, then apply once.
-  if (typeof applyAdditiveDamage === "function") {
-    total = applyAdditiveDamage(total, bearAdventureEffects(player), percentage);
-  } else {
-    total = Math.floor(total * (1 + percentage / 100));
-  }
-
-  // Boss debuffs (Maddening Roar, Wing Gust, ...) weaken the player's next
-  // damaging attack once, then expire.
+  // Boss debuffs (Maddening Roar, Wing Gust, ...) weaken the next attack once.
+  // 0.85 becomes -15% in the same total instead of a separate multiply.
+  // Math.round only cleans decimal noise (0.85 - 1 = -0.15000000000000002).
   if (Number.isFinite(player.nextAttackMultiplier) &&
       player.nextAttackMultiplier !== 1) {
-    total = Math.floor(total * player.nextAttackMultiplier);
+    percentage += Math.round((player.nextAttackMultiplier - 1) * 100);
     player.nextAttackMultiplier = 1;
+  }
+
+  // 2. Apply the total once and round down.
+  let total;
+  if (typeof applyAdditiveDamage === "function") {
+    total = applyAdditiveDamage(damage, bearAdventureEffects(player), percentage);
+  } else {
+    total = Math.max(0, Math.floor(damage * (100 + percentage) / 100));
+  }
+
+  // 3. Flat bonuses (Charge, Fierce Energy) are added after percentages.
+  //    Heavy Energy's -3 is a negative flat change; damage never goes below 0.
+  if (Number.isFinite(player.nextAttackBonus) && player.nextAttackBonus !== 0) {
+    total = Math.max(0, total + player.nextAttackBonus);
+    player.nextAttackBonus = 0;
   }
 
   return dealBearDamage(target, total);
@@ -148,8 +151,9 @@ function bearThickHide(player) {
 
 // 4. Roar
 function bearRoar(player, target) {
+  // -25% on the next attack; two Roars add up to -50% (never below 0).
   target.nextAttackMultiplier =
-    (target.nextAttackMultiplier ?? 1) * 0.75;
+    Math.max(0, (target.nextAttackMultiplier ?? 1) - 0.25);
 }
 
 // 5. Claw

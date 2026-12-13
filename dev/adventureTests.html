@@ -402,6 +402,31 @@
         assert(applyAdditiveDamage(100, [{ attribute:"outgoingDamage", percentage:100 }], 50) === 250, "issue example: 250");
       });
 
+      test("Rounding down and flat bonuses after percentages", () => {
+        pathAdventureEffects = [];
+        // 155 rule: +50%, +25%, -20% add up to +55%
+        assert(applyAdditiveDamage(100, [], 50 + 25 - 20) === 155, "155 rule");
+        // 10 x 1.25 = 12.5 -> 12
+        assert(applyAdditiveDamage(10, [], 25) === 12, "damage rounds down");
+        // 10 x 0.75 = 7.5 -> 7
+        assert(applyAdventureAttribute(10, "healingEffectiveness",
+          [{ attribute:"healingEffectiveness", percentage:-25 }]) === 7, "healing rounds down");
+
+        // Swipe 8 + Charge 5 with Fury +50%: 8 x 1.5 = 12, then +5 = 17
+        player = { sanity:100, maxSanity:100, armor:0, furyAttacks:1, nextAttackBonus:5 };
+        const target = { sanity:100, maxSanity:100, armor:0 };
+        bearAttack(player, target, 8);
+        assert(target.sanity === 83, "flat bonus after percentages (got " + (100 - target.sanity) + ")");
+        assert(player.nextAttackBonus === 0 && player.furyAttacks === 0, "one-shot modifiers consumed");
+
+        // Debuff 0.85 (-15%) + Fury (+50%) = +35%: 20 -> 27 (multiplying would give 25)
+        player.furyAttacks = 1;
+        player.nextAttackMultiplier = 0.85;
+        target.sanity = 100;
+        bearAttack(player, target, 20);
+        assert(target.sanity === 73, "debuff adds instead of multiplying (got " + (100 - target.sanity) + ")");
+      });
+
       test("Combat helpers apply adventure effects to the player only, once", () => {
         pathAdventureEffects = [
           { attribute:"outgoingDamage", percentage:100 },

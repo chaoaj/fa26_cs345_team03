@@ -27,3 +27,17 @@ function corruptedIncomingScale(target) {
 function corruptedHealingScale(boss) {
   return corruptedValidScale(boss && boss.effectScale);
 }
+
+// Percentage modifiers on one boss hit add together (#39 additive rule).
+// Each argument is a multiplier such as 0.75 (-25%) or 1.2 (+20%); the
+// result is 1 plus the sum of the changes, never below 0.
+// Example: Exhaustion 0.5 and Unbreakable 0.75 -> -50% - 25% = 0.25.
+function corruptedAdditiveScale(...multipliers) {
+  let percentage = 0;
+  for (const multiplier of multipliers) {
+    if (Number.isFinite(multiplier)) {
+      percentage += Math.round((multiplier - 1) * 10000) / 100;
+    }
+  }
+  return Math.max(0, 1 + percentage / 100);
+}

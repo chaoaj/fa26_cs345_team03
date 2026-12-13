@@ -712,7 +712,7 @@
       const r = w.eval(`(() => { let finishes = 0; const real = finishCombat;
         finishCombat = o => { finishes++; real(o); };
         enemy.sanity = 3; enemy.bleed = 5; player.sanity = 2; player.decay = 9;
-        currentTurn = "enemy"; endTurn();
+        combatPhase = "enemyAction"; endTurn();
         return { outcome:combatOutcome, playerSanity:player.sanity, finishes }; })()`);
       eq(r.outcome, "won", "the enemy's bleed resolves first"); eq(r.playerSanity, 2, "player Decay never ticked");
       eq(r.finishes, 1, "exactly one terminal result");
@@ -722,15 +722,15 @@
     asyncTest("Engine: Flight and player Withering last through the player's turn, then expire", async () => {
       let frame = await loadCombat("boss=corruptedBird&seed=3");
       let r = frame.contentWindow.eval(`(() => { enemy.sanity = 60; corruptedBirdHealAndFly(enemy, 10);
-        currentTurn = "enemy"; endTurn(); const during = enemy.flight; const blocked = resolveBossIncomingAttack(20);
-        currentTurn = "player"; busy = true; endTurn(); return { during, blocked, after:enemy.flight }; })()`);
+        combatPhase = "enemyAction"; endTurn(); const during = enemy.flight; const blocked = resolveBossIncomingAttack(20);
+        combatPhase = "playerAction"; busy = true; endTurn(); return { during, blocked, after:enemy.flight }; })()`);
       assert(r.during, "still flying during the player's turn"); eq(r.blocked, 0, "direct attack blocked");
       eq(r.after, false, "expires at the end of the player's turn");
       frame.remove();
       frame = await loadCombat("boss=corruptedDeer&seed=3");
       r = frame.contentWindow.eval(`(() => { player.sanity = 50; CorruptedDeerAbilities.witheringTouch(enemy, player);
-        currentTurn = "enemy"; endTurn(); const before = player.sanity; healBear(player, 20); const blocked = player.sanity - before;
-        currentTurn = "player"; endTurn(); return { blocked, withering:player.withering }; })()`);
+        combatPhase = "enemyAction"; endTurn(); const before = player.sanity; healBear(player, 20); const blocked = player.sanity - before;
+        combatPhase = "playerAction"; endTurn(); return { blocked, withering:player.withering }; })()`);
       eq(r.blocked, 0, "no healing during the player's next turn"); eq(r.withering, false, "then expires");
       frame.remove();
     });
@@ -739,7 +739,7 @@
       const frame = await loadCombat("boss=corruptedOwl&seed=4");
       const r = frame.contentWindow.eval(`(() => { battleLog = []; const handBefore = enemyHandState.hand.map(c => c.id);
         const actions = []; const real = revealEnemyAction; revealEnemyAction = a => { actions.push(a); real(a); };
-        currentTurn = "enemy"; player.sanity = 999; player.maxSanity = 999; performBossTurn();
+        combatPhase = "enemyAction"; player.sanity = 999; player.maxSanity = 999; performBossTurn();
         const logText = battleLog.map(e => e.text || e.message || String(e)).join("\\n");
         const played = actions.filter(a => a.card).map(a => a.definition.name);
         const unplayed = enemyHandState.hand.map(c => CORRUPTED_OWL_CLASS.abilities.concat(CORRUPTED_OWL_CLASS.energyCards).find(d => d.id === c.id).name)
@@ -755,11 +755,11 @@
       const frame = await loadCombat("boss=corruptedRabbit&seed=5");
       const w = frame.contentWindow;
       const handKey = () => w.eval("enemyHandState.hand.map(c => c.uid).join()");
-      w.eval(`currentTurn = "enemy"; startEnemyTurn(); startBattle();`);
+      w.eval(`combatPhase = "enemyAction"; startEnemyTurn(); startBattle();`);
       const afterRestart = handKey();
       await sleep(1100);
       eq(handKey(), afterRestart, "restart: the old queued turn never fired");
-      w.eval(`combatPaused = true; currentTurn = "enemy"; startEnemyTurn();`);
+      w.eval(`combatPaused = true; combatPhase = "enemyAction"; startEnemyTurn();`);
       const paused = handKey();
       await sleep(1100);
       eq(handKey(), paused, "paused: no enemy action");
@@ -774,7 +774,7 @@
       const frame = await loadCombat("boss=corruptedWolf&seed=6");
       const r = frame.contentWindow.eval(`(() => { let recorded = 0;
         if (typeof recordBossVictory === "function") { const real = recordBossVictory; recordBossVictory = (...a) => { recorded++; return real(...a); }; }
-        enemy.sanity = 0; currentTurn = "player"; endTurn(); return { outcome:combatOutcome, recorded }; })()`);
+        enemy.sanity = 0; combatPhase = "playerAction"; endTurn(); return { outcome:combatOutcome, recorded }; })()`);
       eq(r.outcome, "won", "fight won"); eq(r.recorded, 0, "no boss victory recorded");
       eq(localStorage.getItem("whimsy_woe_profiles_v1"), before, "profiles untouched");
       frame.remove();
@@ -786,7 +786,7 @@
         const r = frame.contentWindow.eval(`(() => { const errors = []; const realError = console.error;
           console.error = (...a) => { errors.push(a.join(" ")); realError(...a); };
           player.sanity = 5000; player.maxSanity = 5000;
-          for (let i = 0; i < 6 && !gameOverMessage; i++) { currentTurn = "enemy"; busy = true; performBossTurn(); }
+          for (let i = 0; i < 6 && !gameOverMessage; i++) { combatPhase = "enemyAction"; busy = true; performBossTurn(); }
           console.error = realError;
           return { errors, total:enemyHandTotal(enemyHandState), hand:enemyHandState.hand.length }; })()`);
         eq(r.errors.length, 0, id + " errors: " + r.errors.join("; "));

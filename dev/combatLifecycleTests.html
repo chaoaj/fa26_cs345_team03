@@ -1,0 +1,759 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Combat Lifecycle Tests (#39)</title>
+  <style>
+    body { background:#150d1f; color:#f5e8d0; font-family:Georgia, serif; padding:20px; }
+    .pass { color:#a9e3b4; }
+    .fail { color:#ff8a8a; font-weight:bold; }
+    pre { white-space:pre-wrap; }
+    /* The test fight stays visible (scaled down in the corner): browsers may
+       pause animations in hidden frames, which would stall the tests. */
+    iframe { width:1000px; height:650px; border:1px solid #5a4470; position:fixed; right:10px; bottom:10px;
+      transform:scale(0.35); transform-origin:bottom right; pointer-events:none; }
+    #current { color:#c9b3e6; }
+  </style>
+</head>
+<body>
+  <h1 id="summary">Running combat lifecycle tests...</h1>
+  <div id="current"></div>
+  <pre id="results"></pre>
+
+  <script>
+    // Each test loads the real combat page (combat/combat_testing.html) in a
+    // hidden frame and drives it through its own functions, waiting for the
+    // real animations (deal, shuffle, enemy turn) to finish.
+
+    const results = [];
+    let failures = 0;
+    const tests = [];
+
+    function test(name, body) { tests.push([name, body]); }
+    function assert(condition, message) { if (!condition) throw new Error(message); }
+    function eq(actual, expected, message) {
+      if (actual !== expected) throw new Error(`${message}: expected ${expected}, got ${actual}`);
+    }
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+    function loadCombat(query) {
+      return new Promise((resolve, reject) => {
+        const frame = document.createElement("iframe");
+        frame.src = "combat/combat_testing.html?" + query;
+        frame.onload = () => {
+          const started = Date.now();
+          const wait = () => {
+            let ready = false;
+            try { ready = frame.contentWindow.eval("typeof enemy !== 'undefined' && !!enemy && !!player"); } catch (_) {}
+            if (ready) resolve(frame);
+            else if (Date.now() - started > 8000) reject(new Error("combat page did not start"));
+            else setTimeout(wait, 50);
+          };
+          wait();
+        };
+        document.body.appendChild(frame);
+      });
+    }
+
+    // Waits until an expression inside the combat page is true.
+    async function until(w, expression, ms = 20000) {
+      const started = Date.now();
+      while (Date.now() - started < ms) {
+        let ok = false;
+        try { ok = w.eval(expression); } catch (_) {}
+        if (ok) return;
+        await sleep(50);
+      }
+      throw new Error("timed out waiting for: " + expression);
+    }
+
+    const PLAYER_TOTAL = "deck.length + hand.length + board.length + discard.length";
+    const READY = "combatPhase === 'playerAction' && !busy && cardsToDeal === 0 && effects.length === 0";
+
+    // A fresh Corrupted Bear fight, dealt and ready for the player.
+    async function freshFight(seed = 1) {
+      const frame = await loadCombat(`boss=corruptedBear&seed=${seed}`);
+      const w = frame.contentWindow;
+      await until(w, READY);
+      return { frame, w };
+    }
+
+    // Makes sure an energy card is in hand (swaps one in from the deck if
+    // needed), so every card is still accounted for.
+    function ensureEnergyInHand(w) {
+      w.eval(`(() => {
+        if (hand.some(c => c.type === "energy")) return;
+        const fromDeck = deck.findIndex(c => c.type === "energy");
+        if (fromDeck === -1 || hand.length === 0) return;
+        const incoming = deck[fromDeck];
+        deck[fromDeck] = hand[0];
+        hand[0] = incoming;
+        layoutHand();
+      })()`);
+    }
+
+    // Plays one energy card, then one combat card attacking the enemy.
+    async function playEnergyAndAttack(w) {
+      ensureEnergyInHand(w);
+      // Make sure a plain damaging card (Swipe/Bite/Claw) is in hand: swap
+      // one in from the deck if needed, so every card is still accounted for.
+      w.eval(`(() => {
+        const damaging = c => c.type === "combat" && ["swipe", "bite", "claw"].includes(c.data.id);
+        if (hand.some(damaging)) return;
+        const fromDeck = deck.findIndex(damaging);
+        const out = hand.findIndex(c => c.type === "combat");
+        if (fromDeck === -1 || out === -1) return;
+        const incoming = deck[fromDeck];
+        deck[fromDeck] = hand[out];
+        hand[out] = incoming;
+        layoutHand();
+      })()`);
+      w.eval("playCard(hand.find(c => c.type === 'energy'))");
+      await until(w, "!busy");
+      w.eval(`playCard(hand.find(c => c.type === "combat" && ["swipe", "bite", "claw"].includes(c.data.id))
+        || hand.find(c => c.type === "combat"))`);
+      w.eval("performAttack(board[0])");
+      await until(w, "!busy && effects.length === 0");
+    }
+
+    // ---------------------------------------------------------------
+    test("Start: 7 in hand, 33 in deck, empty discard, 40 cards, player phase after the deal", async () => {
+      const frame = await loadCombat("boss=corruptedBear&seed=1");
+      const w = frame.contentWindow;
+      eq(w.eval("canMoveCards()"), false, "cards cannot be played during the deal");
+      await until(w, READY);
+      const r = JSON.parse(w.eval(`JSON.stringify({ hand:hand.length, deck:deck.length, discard:discard.length,
+        total:${PLAYER_TOTAL}, energy:player.energy, enemyHand:enemyHandState.hand.length, enemyTotal:enemyHandTotal(enemyHandState) })`));
+      eq(r.hand, 7, "hand"); eq(r.deck, 33, "deck"); eq(r.discard, 0, "discard"); eq(r.total, 40, "player cards");
+      eq(r.energy, 0, "starting energy"); eq(r.enemyHand, 7, "enemy hand"); eq(r.enemyTotal, 40, "enemy cards");
+      frame.remove();
+    });
+
+    test("Several cards per turn; playing a card never ends the turn or draws a card", async () => {
+      const { frame, w } = await freshFight(2);
+      await playEnergyAndAttack(w);
+      const r = JSON.parse(w.eval(`JSON.stringify({ phase:combatPhase, hand:hand.length, deck:deck.length,
+        discard:discard.length, total:${PLAYER_TOTAL}, enemyHp:enemy.sanity, enemyMax:enemy.maxSanity })`));
+      eq(r.phase, "playerAction", "still the player's turn");
+      eq(r.hand, 5, "two cards left the hand, none drawn"); eq(r.deck, 33, "deck untouched");
+      eq(r.discard, 2, "both cards discarded"); eq(r.total, 40, "conserved");
+      assert(r.enemyHp < r.enemyMax, "the attack hit");
+      w.eval("playCard(hand.find(c => c.type === 'energy'))");
+      await until(w, "!busy");
+      eq(w.eval("combatPhase"), "playerAction", "a third card is allowed too");
+      frame.remove();
+    });
+
+    test("End Turn opens the discard phase; Cancel puts everything back", async () => {
+      const { frame, w } = await freshFight(3);
+      w.eval("playCard(hand.find(c => c.type === 'combat'))");
+      const before = JSON.parse(w.eval(`JSON.stringify({ hand:hand.length, board:board.length, energy:player.energy })`));
+      w.eval("openDiscardPhase()");
+      eq(w.eval("combatPhase"), "playerDiscard", "discard phase");
+      eq(w.eval("board.length"), 0, "arena card back in hand"); eq(w.eval("hand.length"), 7, "hand holds all 7");
+      w.eval("toggleDiscardSelection(hand[0])");
+      w.eval("cancelDiscardPhase()");
+      const after = JSON.parse(w.eval(`JSON.stringify({ phase:combatPhase, hand:hand.length, board:board.length,
+        energy:player.energy, selected:discardSelection.size, total:${PLAYER_TOTAL} })`));
+      eq(after.phase, "playerAction", "back to playing cards");
+      eq(after.hand, before.hand, "hand unchanged"); eq(after.board, before.board, "arena unchanged");
+      eq(after.energy, before.energy, "energy unchanged"); eq(after.selected, 0, "selection cleared");
+      eq(after.total, 40, "conserved");
+      frame.remove();
+    });
+
+    test("Keep 3, discard 4: next round draws exactly 4 and the kept cards stay", async () => {
+      const { frame, w } = await freshFight(4);
+      w.eval(`window.__kept = hand.slice(0, 3); window.__thrown = hand.slice(3);
+        openDiscardPhase(); for (const c of window.__thrown) toggleDiscardSelection(c); confirmDiscardPhase();`);
+      eq(w.eval("discard.length"), 4, "four discarded");
+      eq(w.eval("combatPhase"), "enemyAction", "enemy's turn after Confirm");
+      await until(w, READY, 30000);
+      const r = JSON.parse(w.eval(`JSON.stringify({ hand:hand.length, kept:window.__kept.every(c => hand.includes(c)),
+        discard:discard.length, total:${PLAYER_TOTAL}, energy:player.energy,
+        enemyHand:enemyHandState.hand.length, enemyTotal:enemyHandTotal(enemyHandState) })`));
+      eq(r.hand, 7, "refilled to 7"); assert(r.kept, "kept cards still in hand");
+      eq(r.discard, 0, "discard shuffled back into the deck"); eq(r.total, 40, "player conserved");
+      eq(r.energy, 0, "energy reset to 0");
+      eq(r.enemyHand, 7, "enemy refilled"); eq(r.enemyTotal, 40, "enemy conserved");
+      frame.remove();
+    });
+
+    test("Skip keeps the whole hand; energy never carries over", async () => {
+      const { frame, w } = await freshFight(5);
+      ensureEnergyInHand(w);
+      w.eval("playCard(hand.find(c => c.type === 'energy'))");
+      await until(w, "!busy");
+      assert(w.eval("player.energy") > 0, "energy gained");
+      w.eval("window.__hand = hand.slice(); openDiscardPhase(); skipDiscardPhase();");
+      await until(w, READY, 30000);
+      const r = JSON.parse(w.eval(`JSON.stringify({ same:window.__hand.every(c => hand.includes(c)),
+        hand:hand.length, energy:player.energy, total:${PLAYER_TOTAL} })`));
+      assert(r.same, "every retained card still in hand"); eq(r.hand, 7, "one card drawn for the played one");
+      eq(r.energy, 0, "energy reset"); eq(r.total, 40, "conserved");
+      frame.remove();
+    });
+
+    test("Several full rounds keep 40 cards on each side", async () => {
+      const { frame, w } = await freshFight(6);
+      w.eval("player.sanity = 5000; player.maxSanity = 5000;");
+      for (let round = 0; round < 3; round++) {
+        if (w.eval("Boolean(gameOverMessage)")) break;
+        await playEnergyAndAttack(w);
+        w.eval("openDiscardPhase(); toggleDiscardSelection(hand[0]); confirmDiscardPhase();");
+        await until(w, READY + " || Boolean(gameOverMessage)", 30000);
+        eq(w.eval(PLAYER_TOTAL), 40, "player cards, round " + (round + 1));
+        eq(w.eval("enemyHandTotal(enemyHandState)"), 40, "enemy cards, round " + (round + 1));
+        if (!w.eval("Boolean(gameOverMessage)")) eq(w.eval("hand.length"), 7, "hand, round " + (round + 1));
+      }
+      frame.remove();
+    });
+
+    test("A lethal attack wins immediately, without pressing End Turn", async () => {
+      const { frame, w } = await freshFight(7);
+      w.eval("enemy.sanity = 1;");
+      await playEnergyAndAttack(w);
+      eq(w.eval("combatOutcome"), "won", "won"); eq(w.eval("combatPhase"), "over", "fight over");
+      frame.remove();
+    });
+
+    test("Winter Slumber ends the action phase; Cancel is not allowed after it", async () => {
+      const { frame, w } = await freshFight(8);
+      w.eval("player.endCombatPhase = true;");
+      await playEnergyAndAttack(w);
+      eq(w.eval("combatPhase"), "playerDiscard", "straight to discard selection");
+      eq(w.eval("isDiscardButtonEnabled(discardButtons[2])"), false, "Cancel disabled");
+      w.eval("cancelDiscardPhase()");
+      eq(w.eval("combatPhase"), "playerDiscard", "Cancel ignored");
+      w.eval("skipDiscardPhase()");
+      eq(w.eval("combatPhase"), "enemyAction", "Skip ends the turn");
+      frame.remove();
+    });
+
+    test("Roar, Bear Hug and Unbreakable reduce a boss attack once (100 -> 75 + ... additive)", async () => {
+      const { frame, w } = await freshFight(9);
+      const r = JSON.parse(w.eval(`(() => {
+        player.sanity = 100; player.maxSanity = 100;
+        // Roar (-25%) and Bear Hug (-5), 3 Armor: 20 -> 15 -> 10 -> 3 Armor -> 7 Sanity lost
+        player.armor = 3; enemy.nextAttackMultiplier = 0.75; enemy.nextAttackReduction = 5;
+        let saved = applyEnemyAttackModifiers();
+        corruptedBearDealDamage(player, 20);
+        settleEnemyAttackModifiers(saved, true);
+        const a = { sanity:player.sanity, armor:player.armor, mult:enemy.nextAttackMultiplier,
+          red:enemy.nextAttackReduction, dr:player.damageReductionMultiplier };
+        // Unbreakable (-25%) + Roar (-25%) add to -50%: 20 -> 10 -> -5 -> 5 lost
+        player.sanity = 100; player.armor = 0; player.damageReductionMultiplier = 0.75;
+        enemy.nextAttackMultiplier = 0.75; enemy.nextAttackReduction = 5;
+        saved = applyEnemyAttackModifiers();
+        corruptedBearDealDamage(player, 20);
+        settleEnemyAttackModifiers(saved, true);
+        const b = { sanity:player.sanity, dr:player.damageReductionMultiplier };
+        // Bear Hug absorbs a small hit completely; Armor untouched
+        player.sanity = 100; player.armor = 4; player.damageReductionMultiplier = 1; enemy.nextAttackReduction = 5;
+        saved = applyEnemyAttackModifiers();
+        corruptedBearDealDamage(player, 3);
+        settleEnemyAttackModifiers(saved, true);
+        const c = { sanity:player.sanity, armor:player.armor };
+        // No attack this turn: the weakening waits for the next attack
+        enemy.nextAttackMultiplier = 0.75; enemy.nextAttackReduction = 5; player.armor = 0;
+        saved = applyEnemyAttackModifiers();
+        settleEnemyAttackModifiers(saved, false);
+        const d = { mult:enemy.nextAttackMultiplier, red:enemy.nextAttackReduction, armor:player.armor };
+        return JSON.stringify({ a, b, c, d });
+      })()`));
+      eq(r.a.sanity, 93, "Roar + Bear Hug + Armor"); eq(r.a.armor, 0, "Armor used");
+      eq(r.a.mult, 1, "Roar consumed"); eq(r.a.red, 0, "Bear Hug consumed"); eq(r.a.dr, 1, "no leftover reduction");
+      eq(r.b.sanity, 95, "Unbreakable and Roar add (-50%)"); eq(r.b.dr, 0.75, "Unbreakable stays for the round");
+      eq(r.c.sanity, 100, "small hit fully absorbed by Bear Hug"); eq(r.c.armor, 4, "real Armor untouched");
+      eq(r.d.mult, 0.75, "Roar kept"); eq(r.d.red, 5, "Bear Hug kept"); eq(r.d.armor, 0, "no temporary Armor left");
+      frame.remove();
+    });
+
+    test("Counter Claw strikes back once; Unbreakable and Counter Claw end with the round", async () => {
+      const { frame, w } = await freshFight(10);
+      const r = JSON.parse(w.eval(`(() => {
+        const hp = enemy.sanity;
+        player.counterReady = true; player.counterDamage = 20;
+        triggerCounterClaw(); const first = hp - enemy.sanity;
+        triggerCounterClaw(); const second = hp - enemy.sanity - first;
+        player.counterReady = true;
+        player.damageReductionMultiplier = 0.75; player.damageReductionRounds = 1;
+        combatPhase = "enemyAction"; endTurn();
+        return JSON.stringify({ first, second, armed:player.counterReady, dr:player.damageReductionMultiplier,
+          rounds:player.damageReductionRounds, energy:player.energy, phase:combatPhase });
+      })()`));
+      eq(r.first, 20, "counter damage"); eq(r.second, 0, "only once");
+      eq(r.armed, false, "unused counter disarmed at round end");
+      eq(r.dr, 1, "Unbreakable expired"); eq(r.rounds, 0, "rounds counted down");
+      eq(r.energy, 0, "energy reset");
+      assert(r.phase === "roundEnd" || r.phase === "playerAction", "next round started (got " + r.phase + ")");
+      frame.remove();
+    });
+
+    test("A boss attack the player takes triggers Counter Claw during a real enemy turn", async () => {
+      const { frame, w } = await freshFight(11);
+      w.eval("player.sanity = 5000; player.maxSanity = 5000; player.counterReady = true; player.counterDamage = 20;");
+      w.eval("window.__hp = enemy.sanity; openDiscardPhase(); skipDiscardPhase();");
+      await until(w, READY + " || Boolean(gameOverMessage)", 30000);
+      const log = w.eval("battleLog.map(e => e.text).join('\\n')");
+      const attacked = /\d+ damage/.test(log);
+      if (attacked) assert(log.includes("Counter Claw struck back"), "counter fired after a damaging attack");
+      eq(w.eval("player.counterReady"), false, "counter is spent or disarmed");
+      frame.remove();
+    });
+
+    test("Wolf packmates repeat an energy card (Energy and effect)", async () => {
+      const { frame, w } = await freshFight(12);
+      ensureEnergyInHand(w);
+      w.eval(`activeClassId = "wolf"; player.packmateChance = 100; player.energy = 0;
+        window.__card = hand.find(c => c.type === 'energy'); window.__gain = __card.data.energyProvided;
+        playCard(__card);`);
+      await until(w, "!busy");
+      eq(w.eval("player.energy"), Math.min(10, 2 * w.eval("__gain")), "card resolved twice");
+      w.eval(`activeClassId = "bear";`);
+      frame.remove();
+    });
+
+    test("Tutorial: play, End Turn, discard, enemy turn, refill in scripted order", async () => {
+      const frame = await loadCombat("tutorial=1");
+      const w = frame.contentWindow;
+      await until(w, READY);
+      eq(w.eval("tutorialMode"), true, "tutorial running");
+      w.eval("advanceTutorial()"); // Welcome -> Next
+      w.eval("playCard(hand.find(c => c.type === 'energy'))");
+      await until(w, "!busy");
+      w.eval("playCard(hand.find(c => c.data.id === 'swipe'))");
+      w.eval("performAttack(board[0])");
+      await until(w, "!busy && effects.length === 0");
+      eq(w.eval("TUTORIAL_STEPS[tutorialStep].waitFor"), "openDiscard", "asks for End Turn");
+      w.eval("openDiscardPhase()");
+      eq(w.eval("TUTORIAL_STEPS[tutorialStep].waitFor"), "discardDone", "explains discarding");
+      w.eval("skipDiscardPhase()");
+      await until(w, READY, 30000);
+      eq(w.eval("TUTORIAL_STEPS[tutorialStep].waitFor"), "next", "explains the new round");
+      eq(w.eval("hand.length"), 7, "hand refilled");
+      const drawn = w.eval("hand.slice(5).map(c => c.data.id).join()");
+      eq(drawn, "bite,basicEnergy", "refill follows the scripted deck order");
+      frame.remove();
+    });
+
+    // ---------------------------------------------------------------
+    // Rules checks in one loaded fight (fast, deterministic).
+    // ---------------------------------------------------------------
+    // Runs code inside the page and returns its JSON result.
+    const run = (w, body) => JSON.parse(w.eval(`JSON.stringify((() => { ${body} })())`));
+
+    test("Seeded fights are reproducible; different seeds shuffle differently", async () => {
+      const handOf = async seed => {
+        const frame = await loadCombat(`boss=corruptedBear&seed=${seed}`);
+        const ids = frame.contentWindow.eval("deck.map(c => c.data.id).join()");
+        frame.remove();
+        return ids;
+      };
+      const a = await handOf(21), b = await handOf(21), c = await handOf(22);
+      eq(a, b, "same seed, same order"); assert(a !== c, "different seed, different order");
+    });
+
+    test("Invalid decks are rejected instead of quietly fixed; all four starter decks are valid", async () => {
+      const { frame, w } = await freshFight(13);
+      const r = run(w, `
+        const errors = {
+          short: getBattleDeckError({ classId:"bear", cards:["swipe"] }),
+          unknown: getBattleDeckError({ classId:"bear", cards:createStarterDeck("bear").cards.slice(1).concat("notACard") }),
+          otherClass: getBattleDeckError({ classId:"owl", cards:createStarterDeck("owl").cards })
+        };
+        const starters = {};
+        const savedClass = activeClassId, savedInfo = classInfo;
+        for (const id of ["bear", "owl", "bunny", "wolf"]) {
+          activeClassId = id; classInfo = getClass(id);
+          starters[id] = getBattleDeckError(createStarterDeck(id));
+        }
+        activeClassId = savedClass; classInfo = savedInfo;
+        getBattleDeck = () => ({ classId:"bear", cards:["swipe", "swipe"] });
+        startBattle();
+        return { errors, starters, message:gameOverMessage, phase:combatPhase, deck:deck.length };
+      `);
+      assert(r.errors.short, "too-small deck rejected"); assert(r.errors.unknown, "unknown card rejected");
+      assert(r.errors.otherClass, "another class's deck rejected");
+      for (const id of ["bear", "owl", "bunny", "wolf"]) eq(r.starters[id], null, id + " starter deck");
+      assert(String(r.message).startsWith("This deck can't be used"), "fight does not start: " + r.message);
+      eq(r.phase, "over", "no turns"); eq(r.deck, 0, "nothing substituted");
+      await sleep(2500);
+      eq(w.eval("hand.length"), 0, "no cards dealt");
+      frame.remove();
+    });
+
+    test("Wrong phase, too little energy and cards not in hand are rejected without changing anything", async () => {
+      const { frame, w } = await freshFight(14);
+      const r = run(w, `
+        const card = hand.find(c => c.type === "combat");
+        combatPhase = "enemyAction";
+        const enemyPhase = { move:canMoveCards(), button:canUseButtons() };
+        playCard(card);
+        const stillInHand = hand.includes(card);
+        combatPhase = "playerAction";
+        player.energy = 0;
+        playCard(card);
+        const aimNoEnergy = canAim(card);
+        const before = JSON.stringify([hand.length, board.length, discard.length, player.energy]);
+        playCard({ type:"combat", data:{ id:"swipe" } }); // not in hand
+        const after = JSON.stringify([hand.length, board.length, discard.length, player.energy]);
+        return { enemyPhase, stillInHand, aimNoEnergy, same:before === after };
+      `);
+      eq(r.enemyPhase.move, false, "no card moves in the enemy phase"); eq(r.enemyPhase.button, false, "End Turn disabled");
+      eq(r.stillInHand, true, "card stayed in hand"); eq(r.aimNoEnergy, false, "cannot attack without energy");
+      eq(r.same, true, "a card not in hand changes nothing");
+      frame.remove();
+    });
+
+    test("Discard all 7; an empty deck draws nothing and the round refill recovers", async () => {
+      const { frame, w } = await freshFight(15);
+      w.eval("openDiscardPhase(); for (const c of hand) toggleDiscardSelection(c); confirmDiscardPhase();");
+      eq(w.eval("hand.length"), 0, "whole hand discarded");
+      await until(w, READY, 30000);
+      eq(w.eval("hand.length"), 7, "fresh hand of 7"); eq(w.eval(PLAYER_TOTAL), 40, "conserved");
+      const r = run(w, `
+        discard.push(...deck.splice(0));
+        const handBefore = hand.length;
+        drawCard(); drawCard();
+        return { handBefore, hand:hand.length, deck:deck.length };
+      `);
+      eq(r.hand, r.handBefore, "empty deck: nothing drawn, no error"); eq(r.deck, 0, "deck empty");
+      w.eval("openDiscardPhase(); toggleDiscardSelection(hand[0]); confirmDiscardPhase();");
+      await until(w, READY, 30000);
+      eq(w.eval("hand.length"), 7, "refilled from the recycled discard"); eq(w.eval(PLAYER_TOTAL), 40, "conserved");
+      frame.remove();
+    });
+
+    test("Armor persists between rounds; a new encounter clears Armor and statuses", async () => {
+      const { frame, w } = await freshFight(16);
+      const r = run(w, `
+        player.armor = 10;
+        combatPhase = "enemyAction"; endTurn(); // round end without an attack
+        const armorAfterRound = player.armor;
+        player.bleed = 3; player.decay = 4; enemy.bleed = 2;
+        startBattle();
+        return { armorAfterRound, armor:player.armor, bleed:player.bleed, decay:player.decay ?? 0,
+          enemyBleed:enemy.bleed ?? 0, energy:player.energy };
+      `);
+      eq(r.armorAfterRound, 10, "Armor kept"); eq(r.armor, 0, "new encounter: no Armor");
+      eq(r.bleed, 0, "statuses cleared"); eq(r.decay, 0, "Decay cleared"); eq(r.enemyBleed, 0, "enemy fresh");
+      eq(r.energy, 0, "no energy");
+      frame.remove();
+    });
+
+    test("All 26 energy cards resolve; each of the 7 new effects works", async () => {
+      const { frame, w } = await freshFight(17);
+      const r = run(w, `
+        const warnings = []; const realWarn = console.warn;
+        console.warn = (...a) => warnings.push(a.join(" "));
+        const all = Object.values(ENERGY_CARDS);
+        for (const card of all) { player.sanity = 50; applyEnergyEffect(card.effect); }
+        console.warn = realWarn;
+        const reset = () => {
+          Object.assign(player, { nextBleedBonus:0, nextPoisonBonus:0, nextCombatCostReduction:0, carryEnergy:0,
+            nextRoundEnergy:0, hunterBonus:0, nextAttackBonus:0, furyAttacks:0, nextAttackMultiplier:1 });
+          enemy.bleed = 0; enemy.poison = 0; enemy.sanity = enemy.maxSanity; enemy.armor = 0;
+        };
+        const bear = id => makeCard(id, "combat", classInfo.abilities.find(a => a.id === id));
+        // Bleeding Energy: Claw's 3 Bleed becomes 5
+        reset(); applyEnergyEffect(ENERGY_CARDS.bleedingEnergy.effect); useCardAbility(bear("claw"));
+        const bleed = enemy.bleed;
+        // Venom Energy: Toxic Surge's 2 Poison becomes 4
+        reset(); applyEnergyEffect(ENERGY_CARDS.venomEnergy.effect); applyEnergyEffect(ENERGY_CARDS.toxicSurge.effect);
+        const poison = enemy.poison;
+        // Rapid Energy: a 1-cost card costs 0, once
+        reset(); applyEnergyEffect(ENERGY_CARDS.rapidEnergy.effect);
+        const discounted = getCardCost(bear("swipe"));
+        // Reserve + Patient: 3 unspent -> keep 1, +1 next round = 2
+        reset(); applyEnergyEffect(ENERGY_CARDS.reserveEnergy.effect); applyEnergyEffect(ENERGY_CARDS.patientEnergy.effect);
+        player.energy = 3; combatPhase = "enemyAction"; endTurn();
+        const carried = player.energy;
+        // Without them, energy resets to 0
+        reset(); player.energy = 3; combatPhase = "enemyAction"; endTurn();
+        const plain = player.energy;
+        // Heavy Energy: Swipe 8 - 3 = 5
+        reset(); applyEnergyEffect(ENERGY_CARDS.heavyEnergy.effect); useCardAbility(bear("swipe"));
+        const heavy = enemy.maxSanity - enemy.sanity;
+        // Hunter Energy: +8 only for a 2+ cost attack; waits through a non-attack
+        reset(); applyEnergyEffect(ENERGY_CARDS.hunterEnergy.effect);
+        const thickHide2 = makeCard("Thick Hide", "combat", { ...classInfo.abilities.find(a => a.id === "thickHide"), energyCost:2 });
+        useCardAbility(thickHide2);
+        const hunterWaiting = player.hunterBonus;
+        const bite2 = makeCard("Bite", "combat", { ...classInfo.abilities.find(a => a.id === "bite"), energyCost:2 });
+        useCardAbility(bite2);
+        const hunterHit = enemy.maxSanity - enemy.sanity;
+        reset(); applyEnergyEffect(ENERGY_CARDS.hunterEnergy.effect); useCardAbility(bear("bite"));
+        const cheapHit = enemy.maxSanity - enemy.sanity;
+        const hunterAfterCheap = player.hunterBonus;
+        return { count:all.length, warnings, bleed, poison, discounted, carried, plain, heavy,
+          hunterWaiting, hunterHit, cheapHit, hunterAfterCheap };
+      `);
+      eq(r.count, 26, "catalog size"); eq(r.warnings.length, 0, "unsupported effects: " + r.warnings.join("; "));
+      eq(r.bleed, 5, "Bleeding Energy"); eq(r.poison, 4, "Venom Energy"); eq(r.discounted, 0, "Rapid Energy");
+      eq(r.carried, 2, "Reserve + Patient Energy"); eq(r.plain, 0, "ordinary reset");
+      eq(r.heavy, 5, "Heavy Energy -3"); eq(r.hunterWaiting, 8, "Hunter waits through a non-attack");
+      eq(r.hunterHit, 20, "Hunter +8 on a 2-cost attack"); eq(r.cheapHit, 12, "no bonus on a 1-cost attack");
+      eq(r.hunterAfterCheap, 0, "used up by the next attack anyway");
+      frame.remove();
+    });
+
+    test("Rapid Energy's discount is used by exactly one card", async () => {
+      const { frame, w } = await freshFight(18);
+      w.eval("applyEnergyEffect(ENERGY_CARDS.rapidEnergy.effect); player.energy = 0;");
+      w.eval(`playCard(hand.find(c => c.type === "combat"));`);
+      eq(w.eval("canAim(board[0])"), true, "free card can attack with 0 energy");
+      w.eval("performAttack(board[0])");
+      await until(w, "!busy && effects.length === 0");
+      eq(w.eval("player.nextCombatCostReduction"), 0, "discount used");
+      eq(w.eval("player.energy"), 0, "nothing spent, nothing negative");
+      frame.remove();
+    });
+
+    test("All 60 class abilities run in the real engine against a boss", async () => {
+      const { frame, w } = await freshFight(19);
+      const r = run(w, `
+        const failures = []; let count = 0;
+        const savedClass = activeClassId, savedInfo = classInfo, savedPlayer = player;
+        for (const id of ["bear", "owl", "bunny", "wolf"]) {
+          activeClassId = id; classInfo = getClass(id);
+          for (const ability of classInfo.abilities) {
+            count++;
+            if (!getCombatAbilityFunction(id, ability.id)) { failures.push(id + "." + ability.id + " missing"); continue; }
+            try {
+              player = createCharacter(id); player.energy = 10;
+              enemy.sanity = enemy.maxSanity; enemy.armor = 0; enemy.bleed = 0; enemy.poison = 0;
+              useCardAbility(makeCard(ability.name, "combat", ability));
+              if (!(player.sanity >= 0 && enemy.sanity >= 0 && player.sanity <= player.maxSanity)) failures.push(id + "." + ability.id + " bad Sanity");
+            } catch (error) { failures.push(id + "." + ability.id + ": " + error.message); }
+          }
+        }
+        activeClassId = savedClass; classInfo = savedInfo; player = savedPlayer;
+        return { count, failures };
+      `);
+      eq(r.count, 60, "abilities"); eq(r.failures.length, 0, r.failures.join("; "));
+      frame.remove();
+    });
+
+    test("Bear: Bleed 3-2-1, Crushing Claws, Fury twice, Charge once, Roar stacks additively", async () => {
+      const { frame, w } = await freshFight(20);
+      const r = run(w, `
+        const t = { sanity:100, maxSanity:100, armor:0, bleed:3 };
+        const ticks = [];
+        for (let i = 0; i < 4; i++) { const s = t.sanity; tickBleed(t); ticks.push(s - t.sanity); }
+        const p = createCharacter("bear");
+        const target = { sanity:500, maxSanity:500, armor:0, bleed:4 };
+        bearCrushingClaws(p, target); // 35 + (4+3+2+1)
+        const crushing = 500 - target.sanity; const bleedLeft = target.bleed;
+        const q = createCharacter("bear"); q.furyAttacks = 2;
+        const hits = [];
+        for (let i = 0; i < 3; i++) { const z = { sanity:100, maxSanity:100, armor:0 }; bearAttack(q, z, 10); hits.push(100 - z.sanity); }
+        const c = createCharacter("bear"); c.nextAttackBonus = 5;
+        const charge = [];
+        for (let i = 0; i < 2; i++) { const z = { sanity:100, maxSanity:100, armor:0 }; bearAttack(c, z, 10); charge.push(100 - z.sanity); }
+        const e = { nextAttackMultiplier:1 }; bearRoar(p, e); bearRoar(p, e);
+        return { ticks, crushing, bleedLeft, hits, charge, roar:e.nextAttackMultiplier };
+      `);
+      eq(r.ticks.join(), "3,2,1,0", "Bleed ticks"); eq(r.crushing, 45, "Crushing Claws"); eq(r.bleedLeft, 0, "Bleed consumed");
+      eq(r.hits.join(), "15,15,10", "Fury lasts exactly two attacks"); eq(r.charge.join(), "15,10", "Charge once");
+      eq(r.roar, 0.5, "two Roars = -50%");
+      frame.remove();
+    });
+
+    test("Owl Insight eligibility at 100 / 101 and Perfect Foresight", async () => {
+      const { frame, w } = await freshFight(21);
+      const r = run(w, `
+        const hit = (insight, cost, preserve = false) => {
+          const p = createCharacter("owl"); p.insight = insight; p.preserveInsight = preserve;
+          const t = { sanity:1000, maxSanity:1000, armor:0 };
+          owlHit(p, t, 10, cost); return { dmg:1000 - t.sanity, left:p.insight, preserve:p.preserveInsight };
+        };
+        const p = createCharacter("owl"); p.insight = 40; owlPerfectForesight(p, {});
+        return { two:hit(100, 2), three100:hit(100, 3), three101:hit(101, 3), four101:hit(101, 4),
+          foresight:{ insight:p.insight, preserve:p.preserveInsight }, preserved:hit(100, 3, true) };
+      `);
+      eq(r.two.dmg, 10, "2-cost: no bonus"); eq(r.two.left, 100, "2-cost keeps Insight");
+      eq(r.three100.dmg, 20, "3-cost at 100: bonus"); eq(r.three100.left, 0, "3-cost at 100 consumes");
+      eq(r.three101.dmg, 10, "3-cost at 101: no bonus"); eq(r.three101.left, 101, "3-cost at 101 keeps");
+      eq(r.four101.dmg, 20, "4-cost at 101: bonus (rounded down from 20.1)"); eq(r.four101.left, 0, "4-cost consumes");
+      eq(r.foresight.insight, 140, "Perfect Foresight +100 below 100"); eq(r.foresight.preserve, true, "preserve flag");
+      eq(r.preserved.left, 100, "preserved once"); eq(r.preserved.preserve, false, "flag used up");
+      frame.remove();
+    });
+
+    test("Bunny combo, discount floor, overcharge and Poison refresh", async () => {
+      const { frame, w } = await freshFight(22);
+      const r = run(w, `
+        const p = createCharacter("bunny"); p.energy = 5;
+        const card = { energyCost:2, comboDiscount:true };
+        p.combo = 0; const c0 = bunnyCost(p, card);
+        p.combo = 5; const c5 = bunnyCost(p, card);
+        bunnyRecordEnergyCard(p); const comboAfterEnergy = p.combo;
+        const t = { sanity:100, maxSanity:100, armor:0, poison:0 };
+        bunnyPoison(t, 4); bunnyEndRound(p, t); const afterFresh = { poison:t.poison, sanity:t.sanity, combo:p.combo };
+        bunnyEndRound(p, t); const afterStale = { poison:t.poison, sanity:t.sanity };
+        // Overcharge: a free overcharge card spends the remaining energy
+        activeClassId = "bunny"; player = createCharacter("bunny"); player.energy = 4; player.combo = 9;
+        const over = getClass("bunny").abilities.find(a => a.overcharge);
+        const overCard = over ? makeCard(over.name, "combat", over) : null;
+        const ctx = overCard && getCardCost(overCard) === 0 ? getBunnyContext(overCard) : null;
+        activeClassId = "bear";
+        return { c0, c5, comboAfterEnergy, afterFresh, afterStale, hasOver:Boolean(over),
+          overcharge:ctx && ctx.overcharge, energyLeft:player.energy };
+      `);
+      eq(r.c0, 2, "full cost"); eq(r.c5, 0, "discount never below 0"); eq(r.comboAfterEnergy, 6, "energy card counts");
+      eq(r.afterFresh.poison, 4, "refreshed Poison ticks"); eq(r.afterFresh.sanity, 96, "4 damage"); eq(r.afterFresh.combo, 0, "combo resets");
+      eq(r.afterStale.poison, 0, "unrefreshed Poison clears before ticking"); eq(r.afterStale.sanity, 96, "no tick");
+      if (r.hasOver) { eq(r.overcharge, 4, "overcharge uses remaining energy"); eq(r.energyLeft, 0, "energy spent"); }
+      frame.remove();
+    });
+
+    test("Wolf packmate copies under fixed RNG: 100 / 200 / 250%, no recursion, round reset", async () => {
+      const { frame, w } = await freshFight(23);
+      const r = run(w, `
+        const count = (chance, roll) => wolfCount({ packmateChance:chance }, () => roll);
+        const p = createCharacter("wolf"); p.packmateChance = 250; p.packmateDamage = 5;
+        wolfEndRound(p);
+        const t = { sanity:500, maxSanity:500, armor:0 };
+        const q = createCharacter("wolf");
+        const res = wolfResolve(q, t, 100, { damage:10 }, () => 0.99);
+        return { c100:count(100, 0.99), c200:count(200, 0.99), c250low:count(250, 0.4), c250high:count(250, 0.6),
+          reset:[p.packmateChance, p.packmateDamage], dealt:500 - t.sanity, packmates:res.packmates };
+      `);
+      eq(r.c100, 1, "100%"); eq(r.c200, 2, "200%"); eq(r.c250low, 3, "250%, roll under 50%"); eq(r.c250high, 2, "250%, roll over 50%");
+      eq(r.reset.join(), "0,0", "round reset"); eq(r.packmates, 1, "one copy, no copies of copies"); eq(r.dealt, 20, "original + copy");
+      frame.remove();
+    });
+
+    test("Boss hits: percentages add (Exhaustion + Unbreakable + Corruption); Bear Hug also works on armor-piercing hits", async () => {
+      const { frame, w } = await freshFight(24);
+      const r = run(w, `
+        const owl = { exhaustion:50, temporaryExhaustion:0, nextAttackMultiplier:1 };
+        const t = { sanity:100, maxSanity:100, armor:0, damageReductionMultiplier:0.75 };
+        corruptedOwlDealDamage(owl, t, 20); // 20 x (1 - 0.50 - 0.25) = 5
+        const owlHit = 100 - t.sanity;
+        const s = { sanity:100, maxSanity:100, armor:0, corruption:100, damageReductionMultiplier:0.75 };
+        corruptedSpikyBeastDealDamage(s, 20); // 20 x (1 + 0.20 - 0.25) = 19
+        const spiky = 100 - s.sanity;
+        // Armor-piercing Owl hit with Bear Hug (-5): 20 -> 15
+        player.sanity = 100; player.armor = 10; player.damageReductionMultiplier = 1;
+        enemy.nextAttackReduction = 5; enemy.nextAttackMultiplier = 1;
+        const saved = applyEnemyAttackModifiers();
+        const before = player.sanity;
+        corruptedOwlDealDamage({ exhaustion:0, nextAttackMultiplier:1 }, player, 20, true);
+        applyPiercingReduction(saved, before - player.sanity);
+        settleEnemyAttackModifiers(saved, true);
+        return { owlHit, spiky, pierced:100 - player.sanity, armor:player.armor, scale:corruptedAdditiveScale(0.5, 0.75) };
+      `);
+      eq(r.owlHit, 5, "Exhaustion -50% + Unbreakable -25%"); eq(r.spiky, 19, "Corruption +20% + Unbreakable -25%");
+      eq(r.pierced, 15, "Bear Hug reduces a piercing hit"); eq(r.armor, 10, "piercing hit leaves Armor");
+      eq(r.scale, 0.25, "shared helper");
+      frame.remove();
+    });
+
+    test("A lethal multi-hit attack ends the fight exactly once", async () => {
+      const { frame, w } = await freshFight(25);
+      w.eval(`window.__finishes = 0; const realFinish = finishCombat; finishCombat = o => { __finishes++; realFinish(o); };
+        activeClassId = "bunny"; player = createCharacter("bunny"); player.sanity = 100; player.energy = 5;
+        const kick = makeCard("Double Kick", "combat", getClass("bunny").abilities.find(a => a.id === "doubleKick"));
+        board.push(kick); enemy.sanity = 1; performAttack(kick);`);
+      await until(w, "Boolean(gameOverMessage)");
+      await sleep(500);
+      eq(w.eval("__finishes"), 1, "one result"); eq(w.eval("combatOutcome"), "won", "won");
+      frame.remove();
+    });
+
+    test("Wolf energy copies send one packmate achievement event", async () => {
+      const { frame, w } = await freshFight(26);
+      ensureEnergyInHand(w);
+      w.eval(`window.__events = []; const realEmit = emitAchievementEvent;
+        emitAchievementEvent = (name, data) => { __events.push({ name, type:data && data.abilityType, copies:data && data.copies }); return realEmit(name, data); };
+        activeClassId = "wolf"; player.packmateChance = 100; player.energy = 0;
+        playCard(hand.find(c => c.type === "energy"));`);
+      await until(w, "!busy");
+      const events = JSON.parse(w.eval("JSON.stringify(__events.filter(e => e.name === 'packmatesResolved'))"));
+      eq(events.length, 1, "one event"); eq(events[0].type, "energy", "energy copy"); eq(events[0].copies, 1, "one copy");
+      w.eval(`activeClassId = "bear";`);
+      frame.remove();
+    });
+
+    test("Bunny overcharge still fires when Rapid Energy makes the card free", async () => {
+      const { frame, w } = await freshFight(27);
+      w.eval(`activeClassId = "bunny"; player = createCharacter("bunny"); player.sanity = 100;
+        player.combo = 2; player.energy = 6; applyEnergyEffect(ENERGY_CARDS.rapidEnergy.effect);
+        window.__card = makeCard("Relentless Assault", "combat", getClass("bunny").abilities.find(a => a.id === "relentlessAssault"));
+        window.__cost = getCardCost(__card);
+        window.__spent = null; const realContext = getBunnyContext;
+        getBunnyContext = card => { const ctx = realContext(card); __spent = ctx.overcharge; return ctx; };
+        board.push(__card); performAttack(__card);`);
+      await until(w, "!busy && effects.length === 0");
+      eq(w.eval("__cost"), 0, "3 - 2 combo - 1 Rapid = free");
+      eq(w.eval("__spent"), 6, "overcharge used all 6 remaining Energy");
+      eq(w.eval("player.energy"), 0, "energy spent");
+      w.eval(`activeClassId = "bear";`);
+      frame.remove();
+    });
+
+    test("Plain enemy (Normal Battle / tutorial): Roar + Unbreakable add, Bear Hug subtracts, Counter Claw fires", async () => {
+      const frame = await loadCombat("seed=28");
+      const w = frame.contentWindow;
+      await until(w, READY);
+      const r = run(w, `
+        player.sanity = 100; player.armor = 0;
+        enemy.nextAttackMultiplier = 0.75; player.damageReductionMultiplier = 0.75; enemy.nextAttackReduction = 5;
+        player.counterReady = true; player.counterDamage = 20;
+        const enemyHp = enemy.sanity;
+        hitPlayer(20); // 20 x (1 - 0.25 - 0.25) = 10, -5 = 5
+        return { lost:100 - player.sanity, counter:enemyHp - enemy.sanity, armed:player.counterReady,
+          mult:enemy.nextAttackMultiplier, red:enemy.nextAttackReduction };
+      `);
+      eq(r.lost, 5, "damage taken"); eq(r.counter, 20, "Counter Claw"); eq(r.armed, false, "counter used");
+      eq(r.mult, 1, "Roar used"); eq(r.red, 0, "Bear Hug used");
+      frame.remove();
+    });
+
+    test("Armor-piercing boss hit: the log shows the reduced damage", async () => {
+      const { frame, w } = await freshFight(29);
+      const r = run(w, `
+        battleLog = [];
+        player.sanity = 100; player.armor = 10; enemy.nextAttackReduction = 5;
+        const saved = applyEnemyAttackModifiers();
+        const before = { sanity:player.sanity, armor:player.armor };
+        corruptedOwlDealDamage({ exhaustion:0, nextAttackMultiplier:1 }, player, 20, true);
+        applyPiercingReduction(saved, before.sanity - player.sanity);
+        revealEnemyAction({ type:"combat", definition:{ name:"Test Strike" }, playerBefore:before, bossBefore:{ sanity:enemy.sanity } });
+        settleEnemyAttackModifiers(saved, true);
+        return { log:battleLog.map(e => e.text).join(" | "), sanity:player.sanity, armor:player.armor };
+      `);
+      assert(r.log.includes("15 damage"), "log says 15: " + r.log);
+      eq(r.sanity, 85, "15 taken"); eq(r.armor, 10, "Armor untouched");
+      frame.remove();
+    });
+
+    // ---------------------------------------------------------------
+    async function runAll() {
+      const pre = document.getElementById("results");
+      const current = document.getElementById("current");
+      const show = (status, name) => {
+        const line = document.createElement("div");
+        line.className = status === "PASS" ? "pass" : "fail";
+        line.textContent = `${status}  ${name}`;
+        pre.appendChild(line);
+      };
+      for (let i = 0; i < tests.length; i++) {
+        const [name, body] = tests[i];
+        current.textContent = `Test ${i + 1} of ${tests.length}: ${name}`;
+        try { await body(); results.push(["PASS", name]); show("PASS", name); }
+        catch (error) { failures++; results.push(["FAIL", name]); show("FAIL", name + " -> " + error.message); }
+        document.querySelectorAll("iframe").forEach(frame => frame.remove());
+      }
+      current.textContent = "";
+      document.getElementById("summary").textContent = failures === 0
+        ? `PASS: ${results.length} combat lifecycle tests`
+        : `FAIL: ${failures} of ${results.length} combat lifecycle tests failed`;
+      document.body.dataset.done = "true";
+    }
+    runAll();
+  </script>
+</body>
+</html>

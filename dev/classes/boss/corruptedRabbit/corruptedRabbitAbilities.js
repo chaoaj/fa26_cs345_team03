@@ -16,8 +16,10 @@ function corruptedRabbitDealDamage(target, amount) {
   // scaled a second time.
   let damage = Math.max(0, amount) * corruptedIncomingScale(target);
 
-  damage *= 1 + Math.max(0, target.corruption ?? 0) / 500;
-  damage *= target.damageReductionMultiplier ?? 1;
+  damage *= corruptedAdditiveScale(
+    1 + Math.max(0, target.corruption ?? 0) / 500,
+    target.damageReductionMultiplier ?? 1
+  );
 
   damage = Math.max(0, Math.floor(damage));
 

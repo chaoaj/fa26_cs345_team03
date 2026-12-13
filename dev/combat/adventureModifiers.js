@@ -29,7 +29,9 @@ function getAdventureMultiplier(attribute, effects) {
 
 function applyAdventureAttribute(amount, attribute, effects) {
   if (!Number.isFinite(amount)) return amount;
-  return Math.round(amount * getAdventureMultiplier(attribute, effects));
+  // Whole-number math, then round down (shared combat rounding rule).
+  const total = getAdventureEffectTotals(effects)[attribute] || 0;
+  return Math.max(0, Math.floor(amount * (100 + total) / 100));
 }
 
 // Single additive damage stage: every percentage modifier (ordinary combat
@@ -40,7 +42,7 @@ function applyAdditiveDamage(amount, effects, ordinaryPercentage = 0) {
   const combinedPercentage = (Number.isFinite(ordinaryPercentage)
     ? ordinaryPercentage
     : 0) + totals.outgoingDamage;
-  return Math.max(0, Math.floor(amount * (1 + combinedPercentage / 100)));
+  return Math.max(0, Math.floor(amount * (100 + combinedPercentage) / 100));
 }
 
 // Adventure effects belong to the player only. Enemies (including path

@@ -9,8 +9,10 @@ const TUTORIAL_STEPS = [
     { text: "Cards need Energy. Drag a purple/blue Energy card into the arena.", waitFor: "playEnergy" },
     { text: "Gold cards are combat cards. Drag Swipe into the arena.", waitFor: "playCombat" },
     { text: "Drag from Swipe to the enemy to attack. It costs 1 Energy.", waitFor: "attack" },
+    { text: "You can keep playing cards while you have Energy. When you are done, press End Turn.", waitFor: "openDiscard" },
+    { text: "Click any cards you want to throw away, then press Confirm. Or press Skip to keep them all.", waitFor: "discardDone" },
     { text: "The enemy attacks back! Keep your sanity above 0.", waitFor: "enemyTurnDone" },
-    { text: "Used cards go to the discard pile, and you draw a new card.", waitFor: "next" },
+    { text: "Each new round, your discard pile is shuffled back into your deck, Energy resets to 0, and your hand refills to 7.", waitFor: "next" },
     { text: "Thick Hide gives you Armor, which blocks damage before your sanity. Play it and use it.", waitFor: "use:thickHide" },
     { text: "Claw makes the enemy Bleed. Play it and attack with it.", waitFor: "use:claw" },
     { text: "Finish off the enemy!", waitFor: "win" },
@@ -20,7 +22,7 @@ const TUTORIAL_STEPS = [
 const TUTORIAL_DECK = [
   // opening hand of 7
   "basicEnergy", "swipe", "basicEnergy", "thickHide", "basicEnergy", "claw", "basicEnergy",
-  // drawn later, one for each card played
+  // drawn when the hand refills at the end of each round
   "bite", "basicEnergy", "maul", "basicEnergy", "swipe", "basicEnergy",
   "bite", "basicEnergy", "claw", "basicEnergy", "maul", "basicEnergy"
 ];
