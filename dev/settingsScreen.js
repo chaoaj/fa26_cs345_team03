@@ -280,15 +280,10 @@ const SettingsScreen = (() => {
     if (adventureOptions) {
       button("Restore Defaults", 290, 440, 420, 36);
 
-      // Each adventure action is shown only when the caller provides it.
-      const canRestart = typeof adventureOptions.restart === "function";
-      const canEnd = typeof adventureOptions.end === "function";
-      if (canRestart && canEnd) {
+      if (adventureOptions.restart) {
         button("Restart Path", 290, 490, 200, 40);
         button("End Adventure", 510, 490, 200, 40);
-      } else if (canRestart) {
-        button("Restart Path", 290, 490, 420, 40);
-      } else if (canEnd) {
+      } else {
         button("End Adventure", 290, 490, 420, 40);
       }
 
@@ -374,18 +369,15 @@ const SettingsScreen = (() => {
         SettingsManager.restoreDefaults();
         SoundEffects.button();
       } else if (
-        typeof adventureOptions.restart === "function" &&
-        (typeof adventureOptions.end === "function"
-          ? hit(290, 490, 200, 40)
-          : hit(290, 490, 420, 40))
+        adventureOptions.restart &&
+        hit(290, 490, 200, 40)
       ) {
         SoundEffects.button();
         requestConfirmation("restart");
       } else if (
-        typeof adventureOptions.end === "function" &&
-        (typeof adventureOptions.restart === "function"
+        adventureOptions.restart
           ? hit(510, 490, 200, 40)
-          : hit(290, 490, 420, 40))
+          : hit(290, 490, 420, 40)
       ) {
         SoundEffects.button();
         requestConfirmation("end");
