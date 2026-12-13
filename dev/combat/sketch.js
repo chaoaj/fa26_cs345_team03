@@ -741,6 +741,7 @@ function draw() {
   updateHover();
   updateArenaHover();
 
+  statusChipHitboxes = []; // rebuilt every frame by the chip rows below
   drawTurnText();
   drawStatusPanels();
 
@@ -763,6 +764,7 @@ function draw() {
     drawCardGlow(enemy, [255, 70, 210]);
   }
   enemy.draw();
+  drawEnemyStats();
 
   drawArenaZone();
   drawEnergyMeter();
@@ -787,6 +789,7 @@ function draw() {
   playerSanity.update();
   playerSanity.draw();
   drawArmor();
+  drawPlayerStatusRow();
 
 
   // Hand cards (the selected and dragged ones are drawn later, on top)
@@ -798,6 +801,7 @@ function draw() {
     }
   }
 
+  drawCostBadges();
   drawDiscardPanel();
 
   for (const e of effects) {
@@ -833,14 +837,6 @@ function draw() {
     drawAttackArrow(aimingCard);
   }
 
-  // Hovering a card in play shows its info panel
-  if (!draggedCard && !aimingCard) {
-    for (const card of [...board, enemy]) {
-      if (card.contains(mouseX, mouseY)) {
-        drawInfoPanel(card);
-      }
-    }
-  }
 
   // The selected card is drawn on top of everything else
   if (selectedCard && selectedCard !== draggedCard) {
@@ -860,6 +856,7 @@ function draw() {
     draggedCard.draw();
   }
 
+  drawHoverTooltip();
   drawTutorial();
   drawBossIntro();
 
@@ -1459,10 +1456,14 @@ function revealEnemyAction(action) {
 
   const damage = action.playerBefore.sanity - player.sanity;
   const healed = enemy.sanity - action.bossBefore.sanity;
+  const absorbed = Math.max(0, (action.playerBefore.armor ?? 0) - (player.armor ?? 0));
   let line = who + " played " + action.definition.name;
   if (action.type === "energy") line += " (+" + action.energyGained + " energy)";
   if (action.drawn) line += ", drew " + action.drawn;
   if (damage > 0) line += ", " + damage + " damage";
+  if (absorbed > 0) line += " (" + absorbed + " blocked)";
+  if (action.type === "combat" && damage <= 0 && absorbed <= 0 &&
+      action.playerBefore.sanity === player.sanity) line += ", no damage";
   if (healed > 0) line += ", restored " + healed;
   if (healed < 0) line += ", hurt itself for " + (-healed);
   if (action.inherited) {
@@ -1974,12 +1975,12 @@ function drawTurnText() {
 
   let message;
   if (combatPhase === "dealing") message = "Shuffling the deck...";
-  else if (combatPhase === "playerDiscard") message = "Choose cards to discard";
-  else if (combatPhase === "roundEnd") message = "End of round";
+  else if (combatPhase === "playerDiscard") message = "Discard phase: choose cards to discard";
+  else if (combatPhase === "roundEnd") message = "End of round: refilling your hand";
   else if (combatPhase === "enemyAction") message = activeBoss
     ? (enemy.isPathMinion ? enemy.name : activeBoss.definition.name) + "'s turn"
     : "Enemy's turn";
-  else if (board.length === 0) message = "Your turn: play a card";
+  else if (board.length === 0) message = "Your turn: play cards, then press End Turn";
   else message = "Your turn: drag from any card to attack";
 
   push();
@@ -2343,55 +2344,30 @@ function drawArenaZone() {
   pop();
 }
 
+// Your name/class to the left of your Sanity bar, Armor (also 0) to the right.
 function drawArmor() {
-  if (!player || player.armor <= 0) return;
+  if (!player) return;
 
   push();
   fill(CREAM);
   stroke(INK);
   strokeWeight(4);
-  textAlign(LEFT, CENTER);
   textStyle(BOLD);
   textSize(16);
-  text("Armor " + player.armor, playerSanity.x + playerSanity.w / 2 + 12, SANITY_BAR_Y);
+  textAlign(LEFT, CENTER);
+  text("Armor " + (player.armor ?? 0), playerSanity.x + playerSanity.w / 2 + 12, SANITY_BAR_Y);
+  textAlign(RIGHT, CENTER);
+  text("You", playerSanity.x - playerSanity.w / 2 - 12, SANITY_BAR_Y - 8);
+  textStyle(NORMAL);
+  textSize(12);
+  strokeWeight(3);
+  text(classInfo ? classInfo.name || activeClassId : "", playerSanity.x - playerSanity.w / 2 - 12, SANITY_BAR_Y + 9);
   pop();
 }
 
 function isOverArena(mx, my) {
   return mx >= arena.x - arena.w / 2 && mx <= arena.x + arena.w / 2 &&
          my >= arena.y - arena.h / 2 && my <= arena.y + arena.h / 2;
-}
-
-// A small panel beside a card showing its info
-function drawInfoPanel(card) {
-  const w = 150;
-  const h = 70;
-  let x = card.x + card.w / 2 + 15;
-
-  // Right of the card, or left of it if it would cover the End Turn button
-  if (x + w > arena.x + arena.w / 2) {
-    x = card.x - card.w / 2 - 15 - w;
-  }
-  const y = card.y - h / 2;
-
-  push();
-  fill(32, 18, 42, 235);
-  stroke(GOLD);
-  strokeWeight(2);
-  rect(x, y, w, h, 8);
-
-  noStroke();
-  fill(GOLD);
-  textAlign(LEFT, TOP);
-  textStyle(BOLD);
-  textSize(13);
-  text("Class", x + 12, y + 10);
-
-  fill(CREAM);
-  textStyle(NORMAL);
-  textSize(18);
-  text(card.name, x + 12, y + 32);
-  pop();
 }
 
 // What is the mouse over right now?
@@ -2655,16 +2631,20 @@ function playEnergyCard(card) {
 
 // ---------- Status panels and battle log (top-left) ----------
 
-const NERF_COLOR = [255, 120, 150];        // nerf panel header and border
 const ENEMY_LOG_COLOR = [255, 140, 140];
 const STATUS_LOG_COLOR = [150, 230, 90];
 const ENERGY_LOG_COLOR = [120, 210, 255];
-const LOG_SIZE = 5;                         // how many events are shown
+const LOG_HISTORY = 40;   // events kept (older ones are dropped)
+const LOG_LINES = 8;      // lines shown at once; scroll the mouse wheel over the log for older ones
+const LOG_WIDTH = 300;
+let logScroll = 0;        // how many events back the log view is scrolled
+let logBox = null;        // where the log was drawn this frame (for the mouse wheel)
 
-// Adds a line to the battle log, keeping only the newest few
+// Adds a line to the battle log; keeps a bounded history.
 function logEvent(text, rgb) {
   battleLog.push({ text, rgb });
-  if (battleLog.length > LOG_SIZE) battleLog.shift();
+  if (battleLog.length > LOG_HISTORY) battleLog.shift();
+  logScroll = 0; // jump back to the newest line
 }
 
 // The enemy's debuffs right now
@@ -2712,171 +2692,396 @@ function describeResult(before) {
   return parts.length > 0 ? parts.join(", ") : "no effect";
 }
 
-// Rows for the buff panel: your stored class buffs
-function getBuffRows() {
-  const rows = [];
+// ---------- Status chips, stats and tooltips (#40) ----------
+// All values come from the combat engine through statusDescriptors.js;
+// drawing and hovering never change combat state.
 
-  const insight = player.insight ?? 0;
-  if (insight > 0) {
-    rows.push({ title: "Insight " + insight + "%", detail: "next big attack x" + (1 + insight / 100).toFixed(2) });
-  }
+const CHIP_H = 20;
+const CHIP_GAP = 4;
+const CHIP_STYLE = {
+  buff:      { rgb: [235, 195, 95],  mark: "▲", name: "Buff" },
+  debuff:    { rgb: [255, 110, 140], mark: "▼", name: "Debuff" },
+  pending:   { rgb: [140, 190, 255], mark: "…", name: "Pending (not active yet)" },
+  permanent: { rgb: [200, 140, 255], mark: "∞", name: "Lasts the whole fight" }
+};
+const ENEMY_PANEL = { x: 578, y: 60, w: 274 };
+let statusChipHitboxes = []; // [{ x, y, w, h, tooltip }] rebuilt every frame
 
-  const pack = player.packmateChance ?? 0;
-  if (pack > 0) {
-    const sure = floor(pack / 100); // guaranteed extra hits
-    const extra = pack % 100;       // chance of one more
-    const parts = [];
-    if (sure > 0) parts.push(sure + " sure hit" + (sure > 1 ? "s" : ""));
-    if (extra > 0) parts.push(extra + "% chance");
-    if (player.packmateDamage) parts.push("+" + player.packmateDamage + " dmg");
-    rows.push({ title: "Packmate " + pack + "%", detail: parts.join(", ") });
-  }
-
-  if ((player.nextAttackBonus ?? 0) > 0) {
-    rows.push({ title: "Charged", detail: "next attack +" + player.nextAttackBonus + " dmg" });
-  }
-  if ((player.furyAttacks ?? 0) > 0) {
-    rows.push({ title: "Fury", detail: "next " + player.furyAttacks + " attacks +50%" });
-  }
-  return rows;
+function getStatusContextFor(side) {
+  return side === "enemy"
+    ? {
+        owner: "enemy",
+        bossId: activeBoss ? activeBoss.id : null,
+        isMinion: Boolean(enemy && enemy.isPathMinion),
+        minionEffectiveness: enemy ? enemy.effectScale : null
+      }
+    : { owner: "player", classId: activeClassId, enemyName: enemy ? enemy.name : "the enemy" };
 }
 
-// Rows for the nerf panel: debuffs on the enemy
-function getNerfRows() {
-  const n = nerfSnapshot();
-  const rows = [];
-  if (n.bleed > 0) rows.push({ title: "Bleed " + n.bleed, detail: n.bleed + " dmg next round" });
-  if (n.poison > 0) rows.push({ title: "Poison " + n.poison, detail: n.poison + " dmg at round end" });
-  if (n.multiplier < 1) rows.push({ title: "Weakened", detail: "next attack -" + round((1 - n.multiplier) * 100) + "%" });
-  if (n.reduction > 0) rows.push({ title: "Blunted", detail: "next attack -" + n.reduction + " dmg" });
-  return rows;
+function getPlayerStatuses() {
+  if (!player || typeof getStatusDescriptors !== "function") return [];
+  return getStatusDescriptors(player, getStatusContextFor("player"));
 }
 
-// Buffs and nerfs side by side under the turn text, the log under both
-function drawStatusPanels() {
-  if (!player || !enemy || gameOverMessage) return; // Restart Battle uses this spot
-
-  const top = 45;
-  let x = 20;
-  let bottom = top;
-
-  const buffs = getBuffRows();
-  if (buffs.length > 0) {
-    const box = drawStatusBox("BUFFS", buffs, x, top, GOLD);
-    x += box.w + 8;
-    bottom = max(bottom, top + box.h);
-  }
-
-  const nerfs = getNerfRows();
-  if (nerfs.length > 0) {
-    const box = drawStatusBox("ENEMY NERFS", nerfs, x, top, NERF_COLOR);
-    x += box.w + 8;
-    bottom = max(bottom, top + box.h);
-  }
-
-  if (pathMinionCorruption !== null) {
-    const box = drawStatusBox(
-      "INCOMPLETE CORRUPTION",
-      [{
-        title: Math.round(pathMinionCorruption * 100) + "% effectiveness",
-        detail: "Damage, healing and periodic effects"
-      }],
-      x,
-      top,
-      [210, 145, 255]
-    );
-    x += box.w + 8;
-    bottom = max(bottom, top + box.h);
-  }
-
-  const adventureTotals = getPathAdventureEffectTotals();
-  const adventureRows = Object.entries(adventureTotals)
-    .filter(([, percentage]) => percentage !== 0)
-    .map(([attribute, percentage]) => ({
-      title: attribute.replace(/([A-Z])/g, " $1").replace(/^./, letter =>
-        letter.toUpperCase()),
-      detail: (percentage > 0 ? "+" : "") + percentage + "%"
-    }));
-  if (adventureRows.length > 0) {
-    const box = drawStatusBox(
-      "ADVENTURE EFFECTS",
-      adventureRows,
-      x,
-      top,
-      [255, 208, 113]
-    );
-    bottom = max(bottom, top + box.h);
-  }
-
-  drawBattleLog(20, bottom === top ? top : bottom + 8);
+function getEnemyStatuses() {
+  if (!enemy || typeof getStatusDescriptors !== "function") return [];
+  return getStatusDescriptors(enemy, getStatusContextFor("enemy"));
 }
 
-// A small dark panel with a colored header and a bold title + faded detail per row.
-// Returns its size so the next panel can sit beside or below it.
-function drawStatusBox(header, rows, x, y, rgb) {
+function statusTooltip(status) {
+  const who = status.owner === "enemy" ? (enemy ? enemy.name : "Enemy") : "You";
+  const style = CHIP_STYLE[status.category] || CHIP_STYLE.buff;
+  return {
+    title: status.label + (status.value ? " " + status.value : ""),
+    lines: [
+      "On: " + who + " · " + style.name,
+      "Lasts: " + status.duration,
+      "From: " + status.source,
+      status.description
+    ],
+    rgb: style.rgb
+  };
+}
+
+// Draws chips left to right, wrapping into at most maxRows rows. Rows grow
+// downward (dir 1) or upward (dir -1). What does not fit becomes a
+// "+N more" chip (always kept inside maxW) whose tooltip lists the rest.
+// Returns the bottom (dir 1) or top (dir -1) y of the last row.
+function drawStatusChips(statuses, x, y, maxW, maxRows, dir = 1) {
+  if (statuses.length === 0) return y;
   push();
   textFont("Georgia");
-
-  // Width fits the longest line
+  textSize(12);
   textStyle(BOLD);
-  textSize(11);
-  let w = textWidth(header);
-  textStyle(NORMAL);
-  for (const r of rows) w = max(w, textWidth(r.detail));
+
+  const rowY = r => y + dir * r * (CHIP_H + CHIP_GAP) - (dir < 0 ? CHIP_H : 0);
+  const chipText = st => (CHIP_STYLE[st.category] || CHIP_STYLE.buff).mark + " " + st.label + (st.value ? " " + st.value : "");
+  const moreW = textWidth("+99 more") + 14;
+
+  // 1. Lay the chips out.
+  const placed = [];
+  let row = 0;
+  let cx = x;
+  let overflowAt = -1;
+  for (let i = 0; i < statuses.length; i++) {
+    const w = Math.min(textWidth(chipText(statuses[i])) + 14, maxW);
+    if (cx + w > x + maxW) {
+      row++;
+      cx = x;
+    }
+    if (row >= maxRows) {
+      overflowAt = i;
+      break;
+    }
+    placed.push({ status: statuses[i], row, x: cx, w });
+    cx += w + CHIP_GAP;
+  }
+
+  // 2. Make room for "+N more" on the last row if needed.
+  if (overflowAt !== -1) {
+    const lastEnd = () => {
+      const last = placed[placed.length - 1];
+      return last && last.row === maxRows - 1 ? last.x + last.w + CHIP_GAP : x;
+    };
+    while (placed.length > 0 && placed[placed.length - 1].row === maxRows - 1 &&
+           lastEnd() + moreW > x + maxW) {
+      placed.pop();
+      overflowAt--;
+    }
+  }
+
+  // 3. Draw.
+  for (const chip of placed) {
+    drawOneChip(chip.status, chipText(chip.status), chip.x, rowY(chip.row), chip.w);
+  }
+  let lastRow = placed.length ? placed[placed.length - 1].row : 0;
+  if (overflowAt !== -1) {
+    const last = placed[placed.length - 1];
+    const moreX = last && last.row === maxRows - 1 ? last.x + last.w + CHIP_GAP : x;
+    lastRow = maxRows - 1;
+    drawMoreChip(statuses.slice(overflowAt), moreX, rowY(lastRow));
+  }
+  pop();
+  return rowY(lastRow) + (dir > 0 ? CHIP_H : 0);
+}
+
+function drawOneChip(status, label, x, y, w) {
+  const style = CHIP_STYLE[status.category] || CHIP_STYLE.buff;
+  push();
+  fill(32, 18, 42, 230);
+  stroke(style.rgb[0], style.rgb[1], style.rgb[2]);
+  strokeWeight(status.category === "permanent" ? 2.5 : 1.5);
+  if (status.category === "pending") drawingContext.setLineDash([4, 3]);
+  rect(x, y, w, CHIP_H, 6);
+  drawingContext.setLineDash([]);
+  noStroke();
+  fill(CREAM);
+  textAlign(LEFT, CENTER);
+  textSize(12);
   textStyle(BOLD);
-  textSize(13);
-  for (const r of rows) w = max(w, textWidth(r.title));
-  w += 20;
+  // Long text is cut to fit inside the chip; the tooltip shows it in full.
+  let shown = label;
+  while (shown.length > 3 && textWidth(shown) > w - 12) shown = shown.slice(0, -2) + "…";
+  text(shown, x + 7, y + CHIP_H / 2 + 1);
+  pop();
+  statusChipHitboxes.push({ x, y, w, h: CHIP_H, tooltip: statusTooltip(status) });
+}
 
-  const rowH = 30;
-  const h = 24 + rows.length * rowH;
-
-  fill(32, 18, 42, 215);
-  stroke(rgb[0], rgb[1], rgb[2], 200);
+function drawMoreChip(rest, x, y) {
+  const label = "+" + rest.length + " more";
+  const w = textWidth(label) + 14;
+  push();
+  fill(32, 18, 42, 230);
+  stroke(CREAM[0], CREAM[1], CREAM[2], 200);
   strokeWeight(1.5);
-  rect(x, y, w, h, 8);
+  rect(x, y, w, CHIP_H, 6);
+  noStroke();
+  fill(CREAM);
+  textAlign(LEFT, CENTER);
+  text(label, x + 7, y + CHIP_H / 2 + 1);
+  pop();
+  statusChipHitboxes.push({
+    x, y, w, h: CHIP_H,
+    tooltip: {
+      title: "More effects",
+      lines: rest.map(st => (CHIP_STYLE[st.category] || CHIP_STYLE.buff).mark + " " + st.label + (st.value ? " " + st.value : "") + " · " + st.duration),
+      rgb: CREAM
+    }
+  });
+}
 
+// Enemy name, Sanity, Armor, Energy and public pile counts, then its
+// effects, to the right of its portrait. The hidden hand is never shown.
+function drawEnemyStats() {
+  if (!enemy || !player || gameOverMessage && combatPhase !== "over") return;
+
+  const p = ENEMY_PANEL;
+  const lines = [
+    "Sanity " + Math.max(0, enemy.sanity) + " / " + enemy.maxSanity,
+    "Armor " + (enemy.armor ?? 0) + "  ·  Energy " + (enemy.energy ?? 0)
+  ];
+  if (enemyHandState) {
+    lines.push("Hand " + enemyHandState.hand.length + " · Deck " + enemyHandState.drawPile.length +
+      " · Discard " + enemyHandState.discard.length);
+  }
+  const textH = 22 + lines.length * 17;
+
+  push();
+  textFont("Georgia");
+  fill(32, 18, 42, 210);
+  stroke(GOLD[0], GOLD[1], GOLD[2], 170);
+  strokeWeight(1.5);
+  rect(p.x, p.y, p.w, textH, 8);
+  noStroke();
+  textAlign(LEFT, TOP);
+  fill(GOLD);
+  textStyle(BOLD);
+  textSize(14);
+  let name = enemy.name + (enemy.isPathMinion ? " (minion)" : activeBoss ? " (boss)" : "");
+  while (name.length > 4 && textWidth(name) > p.w - 20) name = name.slice(0, -2) + "…";
+  text(name, p.x + 10, p.y + 6);
+  fill(CREAM);
+  textStyle(NORMAL);
+  textSize(13);
+  lines.forEach((line, i) => text(line, p.x + 10, p.y + 24 + i * 17));
+  pop();
+
+  const statuses = getEnemyStatuses().filter(st => st.id !== "armor");
+  drawStatusChips(statuses, p.x, p.y + textH + 6, p.w, 6, 1);
+}
+
+// Your effects, in up to two rows just above your Sanity bar, across the
+// width of the arena (clear of the Energy meter on the right).
+function drawPlayerStatusRow() {
+  if (!player || !playerSanity) return;
+  const statuses = getPlayerStatuses().filter(st => st.id !== "armor");
+  const left = arena.x - arena.w / 2 + 10;
+  drawStatusChips(statuses, left, SANITY_BAR_Y - playerSanity.h / 2 - 6, arena.w - 20, 2, -1);
+}
+
+// Adventure modifiers (separate from this fight's effects), top-left.
+function drawAdventureChips(x, y) {
+  if (typeof getAdventureDescriptors !== "function") return y;
+  const adventure = getAdventureDescriptors(pathAdventureEffects);
+  if (adventure.length === 0) return y;
+  return drawStatusChips(adventure, x, y, 420, 1, 1) + 6;
+}
+
+// Effective cost badge on combat cards whose cost differs from the printed
+// cost (Bunny combo, Rapid Energy); "FREE" when it is 0.
+function drawCostBadges() {
+  if (!player || gameOverMessage) return;
+  push();
+  textFont("Georgia");
+  textAlign(CENTER, CENTER);
+  textStyle(BOLD);
+  for (const card of [...hand, ...board]) {
+    if (card.type !== "combat" || card === draggedCard) continue;
+    const printed = card.data.energyCost ?? 1;
+    const cost = getCardCost(card);
+    if (cost === printed) continue;
+    const label = cost === 0 ? "FREE" : "Cost " + cost;
+    textSize(11);
+    const w = textWidth(label) + 12;
+    const x = card.x;
+    const y = card.y - card.h / 2 + 10; // on the card's top edge
+    stroke(INK);
+    strokeWeight(1.5);
+    fill(cost === 0 ? color(70, 160, 90) : color(60, 120, 170));
+    rect(x - w / 2, y - 8, w, 16, 5);
+    noStroke();
+    fill(CREAM);
+    text(label, x, y + 1);
+  }
+  pop();
+}
+
+// Word-wraps text to a pixel width with the current text settings.
+function wrapTextLines(str, maxWidth) {
+  const words = String(str).split(/\s+/);
+  const lines = [];
+  let line = "";
+  for (const word of words) {
+    const next = line ? line + " " + word : word;
+    if (textWidth(next) > maxWidth && line) {
+      lines.push(line);
+      line = word;
+    } else {
+      line = next;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+// A tooltip box near (ax, ay), kept fully inside the canvas.
+function drawTooltipBox(ax, ay, tip) {
+  const w = 270;
+  push();
+  textFont("Georgia");
+  textSize(12);
+  textStyle(NORMAL);
+  const body = [];
+  for (const line of tip.lines) body.push(...wrapTextLines(line, w - 20));
+  const h = 30 + body.length * 15 + 6;
+  const x = constrain(ax, 6, width - w - 6);
+  const y = constrain(ay, 6, height - h - 6);
+  const rgb = tip.rgb || GOLD;
+  fill(24, 13, 32, 245);
+  stroke(rgb[0], rgb[1], rgb[2]);
+  strokeWeight(2);
+  rect(x, y, w, h, 8);
   noStroke();
   textAlign(LEFT, TOP);
   fill(rgb);
-  textSize(11);
-  text(header, x + 10, y + 7);
-
-  for (let i = 0; i < rows.length; i++) {
-    const ry = y + 22 + i * rowH;
-    fill(CREAM);
-    textStyle(BOLD);
-    textSize(13);
-    text(rows[i].title, x + 10, ry);
-    fill(CREAM[0], CREAM[1], CREAM[2], 170);
-    textStyle(NORMAL);
-    textSize(11);
-    text(rows[i].detail, x + 10, ry + 15);
-  }
+  textStyle(BOLD);
+  textSize(14);
+  text(tip.title, x + 10, y + 8);
+  fill(CREAM);
+  textStyle(NORMAL);
+  textSize(12);
+  body.forEach((line, i) => text(line, x + 10, y + 30 + i * 15));
   pop();
-
-  return { w, h };
+  return { x, y, w, h };
 }
 
-// The last few events, newest at the bottom; older lines fade
+function cardTooltip(card) {
+  if (!card || !card.data || typeof describeCardForTooltip !== "function") return null;
+  const isCombat = card.type === "combat";
+  const cost = isCombat ? getCardCost(card) : 0;
+  const info = describeCardForTooltip(
+    { ...card.data, type: card.type },
+    {
+      classId: activeClassId,
+      cost,
+      affordable: isCombat ? (player ? player.energy >= cost : true) : undefined
+    }
+  );
+  return info ? { title: info.title, lines: info.lines, rgb: getGlowColor(card) } : null;
+}
+
+function enemyTooltip() {
+  const lines = [
+    enemy.isPathMinion ? "Minion (uses its boss's deck)" : activeBoss ? "Boss" : "Enemy",
+    "Sanity " + Math.max(0, enemy.sanity) + " / " + enemy.maxSanity + "  ·  Armor " + (enemy.armor ?? 0)
+  ];
+  if (combatPhase === "playerAction") lines.push("Drag from one of your arena cards to here to attack.");
+  return { title: enemy.name, lines, rgb: [255, 70, 210] };
+}
+
+// One tooltip at most: status chip, then cards, then the enemy portrait.
+// Hidden while dragging or aiming, during the enemy's turn animations,
+// and after the fight has ended.
+function drawHoverTooltip() {
+  if (draggedCard || aimingCard || gameOverMessage || CombatSettings.drawPaused()) return;
+
+  for (const box of statusChipHitboxes) {
+    if (mouseX >= box.x && mouseX <= box.x + box.w && mouseY >= box.y && mouseY <= box.y + box.h) {
+      drawTooltipBox(mouseX + 14, mouseY + 14, box.tooltip);
+      return;
+    }
+  }
+
+  if (selectedCard && hand.includes(selectedCard) && isOverHandCard(selectedCard)) {
+    const tip = cardTooltip(selectedCard);
+    if (tip) {
+      drawTooltipBox(selectedCard.x + BIG_W / 2 + 10, HAND_Y - 75 - BIG_H / 2, tip);
+    }
+    return;
+  }
+
+  for (const card of board) {
+    if (card.contains(mouseX, mouseY)) {
+      const tip = cardTooltip(card);
+      if (tip) drawTooltipBox(card.x + card.w / 2 + 12, card.y - card.h / 2, tip);
+      return;
+    }
+  }
+
+  if (enemy && enemy.contains(mouseX, mouseY)) {
+    drawTooltipBox(enemy.x - 290, enemy.y - 40, enemyTooltip());
+  }
+}
+
+// Top-left: turn text, adventure modifiers, then the log.
+function drawStatusPanels() {
+  if (!player || !enemy || gameOverMessage) {
+    logBox = null;
+    return;
+  }
+  const top = drawAdventureChips(20, 45);
+  drawBattleLog(20, top === 45 ? 45 : top);
+}
+
+// The newest events, wrapped to fit; the mouse wheel over the log scrolls back.
 function drawBattleLog(x, y) {
-  if (battleLog.length === 0) return;
+  if (battleLog.length === 0) {
+    logBox = null;
+    return;
+  }
 
   push();
   textFont("Georgia");
   textSize(12);
   textStyle(NORMAL);
-  let w = 0;
-  for (const e of battleLog) w = max(w, textWidth(e.text));
-  w = max(w + 20, 160);
 
-  const lineH = 16;
-  const h = 26 + battleLog.length * lineH;
+  // Wrap events from the newest (minus the scroll) backwards until full.
+  const end = battleLog.length - logScroll;
+  const shown = [];
+  for (let i = end - 1; i >= 0 && shown.length < LOG_LINES; i--) {
+    const e = battleLog[i];
+    const wrapped = wrapTextLines(e.text, LOG_WIDTH - 20);
+    for (let j = wrapped.length - 1; j >= 0 && shown.length < LOG_LINES; j--) {
+      shown.unshift({ text: wrapped[j], rgb: e.rgb, age: end - 1 - i });
+    }
+  }
 
+  const lineH = 15;
+  const h = 26 + shown.length * lineH;
   fill(32, 18, 42, 230);
   stroke(CREAM[0], CREAM[1], CREAM[2], 130);
   strokeWeight(1.5);
-  rect(x, y, w, h, 8);
+  rect(x, y, LOG_WIDTH, h, 8);
 
   noStroke();
   textAlign(LEFT, TOP);
@@ -2884,16 +3089,35 @@ function drawBattleLog(x, y) {
   textStyle(BOLD);
   textSize(11);
   text("LOG", x + 10, y + 7);
-  textSize(12);
+  if (battleLog.length > 1) {
+    textStyle(NORMAL);
+    textAlign(RIGHT, TOP);
+    fill(CREAM[0], CREAM[1], CREAM[2], 150);
+    text(logScroll > 0 ? "scrolled back · wheel to return" : "scroll for older", x + LOG_WIDTH - 10, y + 7);
+    textAlign(LEFT, TOP);
+  }
 
+  textSize(12);
   textStyle(NORMAL);
-  for (let i = 0; i < battleLog.length; i++) {
-    const e = battleLog[i];
-    const age = battleLog.length - 1 - i;        // 0 = newest
-    fill(e.rgb[0], e.rgb[1], e.rgb[2], max(150, 255 - age * 25));
-    text(e.text, x + 10, y + 23 + i * lineH);
+  for (let i = 0; i < shown.length; i++) {
+    const line = shown[i];
+    fill(line.rgb[0], line.rgb[1], line.rgb[2], max(150, 255 - line.age * 25));
+    text(line.text, x + 10, y + 23 + i * lineH);
   }
   pop();
+
+  logBox = { x, y, w: LOG_WIDTH, h };
+}
+
+// Mouse wheel over the log scrolls through older events.
+function mouseWheel(event) {
+  if (SettingsScreen.isOpen()) return false;
+  if (!logBox) return;
+  if (mouseX < logBox.x || mouseX > logBox.x + logBox.w ||
+      mouseY < logBox.y || mouseY > logBox.y + logBox.h) return;
+  const step = event.delta > 0 ? -1 : 1; // wheel up shows older events
+  logScroll = constrain(logScroll + step, 0, Math.max(0, battleLog.length - 1));
+  return false;
 }
 
 // Escape opens or closes combat settings.

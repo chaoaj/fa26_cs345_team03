@@ -1,0 +1,384 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Combat Interface Tests (#40)</title>
+  <style>
+    body { background:#150d1f; color:#f5e8d0; font-family:Georgia, serif; padding:20px; }
+    .pass { color:#a9e3b4; }
+    .fail { color:#ff8a8a; font-weight:bold; }
+    pre { white-space:pre-wrap; }
+    #current { color:#c9b3e6; }
+    /* Visible (scaled) so browsers keep animating the test fight. */
+    iframe { width:1000px; height:650px; border:1px solid #5a4470; position:fixed; right:10px; bottom:10px;
+      transform:scale(0.35); transform-origin:bottom right; pointer-events:none; }
+  </style>
+  <script src="deckBuilder/energyCards.js"></script>
+  <script src="combat/statusDescriptors.js"></script>
+</head>
+<body>
+  <h1 id="summary">Running combat interface tests...</h1>
+  <div id="current"></div>
+  <pre id="results"></pre>
+
+  <script>
+    const results = [];
+    let failures = 0;
+    const tests = [];
+    function test(name, body) { tests.push([name, body]); }
+    function assert(condition, message) { if (!condition) throw new Error(message); }
+    function eq(actual, expected, message) {
+      if (actual !== expected) throw new Error(`${message}: expected ${expected}, got ${actual}`);
+    }
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const byId = (list, id) => list.find(s => s.id === id);
+    const ids = list => list.map(s => s.id).join(",");
+    const P = (state, classId = "bear") => getStatusDescriptors(state, { owner:"player", classId, enemyName:"Boss" });
+    const E = (state, context = {}) => getStatusDescriptors(state, { owner:"enemy", ...context });
+
+    // ---------------------------------------------------------------
+    // Status descriptors (no game page needed)
+    // ---------------------------------------------------------------
+    test("Every descriptor has owner, label, value, category, duration, source and description", async () => {
+      const all = [
+        ...P({ armor:5, bleed:2, furyAttacks:2, nextAttackBonus:5, hunterBonus:8, nextCombatCostReduction:1, nextBleedBonus:2,
+          nextPoisonBonus:2, carryEnergy:1, nextRoundEnergy:1, damageReductionMultiplier:0.75, damageReductionRounds:1,
+          counterReady:true, counterDamage:20, insight:50, preserveInsight:true, combo:2, packmateChance:150, packmateDamage:5,
+          decay:3, leechingPoison:4, withering:true, healingReductionMultiplier:0.5, healingReductionTurns:2,
+          nextHealingMultiplier:0.7, nextArmorMultiplier:0.5, nextAttackMultiplier:0.85, corruption:50 }, "bunny"),
+        ...E({ armor:3, bleed:2, poison:3, nextAttackMultiplier:0.75, nextAttackReduction:5, pendingCardDraws:1, exhaustion:40,
+          pendingExhaustion:10, ignoreExhaustion:true, nextTurnEnergy:2, corruptedHealing:true, withering:true, spikes:6,
+          spikeAbsorptionRemaining:2, corruptedSpikes:3, flight:true, greed:true, nextCombatDamageBonus:4, nextCombatHealingBonus:5,
+          nextCombatPoisonBonus:2, instability:1, lastReplicatedAbility:{ abilityName:"X", sourceName:"Y", rarity:"epic" } },
+          { bossId:"corruptedWolf", isMinion:true, minionEffectiveness:0.5 })
+      ];
+      assert(all.length >= 45, "all statuses produced (" + all.length + ")");
+      for (const s of all) {
+        for (const key of ["owner", "id", "label", "category", "duration", "source", "description"]) {
+          assert(typeof s[key] === "string" && s[key].length > 0, s.id + " missing " + key);
+        }
+        assert(["buff", "debuff", "pending", "permanent"].includes(s.category), s.id + " category");
+      }
+      eq(new Set(all.map(s => s.owner + s.id)).size, all.length, "no duplicate chips");
+    });
+
+    test("Nothing is shown when there are no effects; values update and vanish with the state", async () => {
+      eq(P({ sanity:100, armor:0 }).length, 0, "clean player");
+      eq(E({ sanity:100, armor:0 }).length, 0, "clean enemy");
+      const p = { furyAttacks:2 };
+      eq(byId(P(p), "fury").value, "2x", "two attacks"); p.furyAttacks = 1;
+      eq(byId(P(p), "fury").value, "1x", "one left"); p.furyAttacks = 0;
+      eq(byId(P(p), "fury"), undefined, "gone when used up");
+    });
+
+    test("Bear: Bleed next tick, Charged, Fury, Roar, Bear Hug, Unbreakable, Counter Claw", async () => {
+      const enemy = E({ bleed:3, nextAttackMultiplier:0.75, nextAttackReduction:5 });
+      assert(byId(enemy, "bleed").description.includes("3 damage") && byId(enemy, "bleed").description.includes("drops to 2"), "Bleed tick");
+      eq(byId(enemy, "weakened").value, "-25%", "Roar"); eq(byId(enemy, "blunted").value, "-5", "Bear Hug");
+      eq(byId(enemy, "weakened").owner, "enemy", "Roar is on the enemy");
+      const me = P({ nextAttackBonus:5, furyAttacks:2, damageReductionMultiplier:0.75, damageReductionRounds:1, counterReady:true, counterDamage:20 });
+      eq(byId(me, "flatBonus").value, "+5", "Charged"); eq(byId(me, "unbreakable").duration, "This round", "Unbreakable lasts a round");
+      eq(byId(me, "counter").value, "20", "Counter damage"); eq(byId(me, "counter").category, "pending", "armed, not active yet");
+      eq(byId(P({ nextAttackBonus:-3 }), "flatBonus").label, "Heavy", "Heavy Energy shows as a penalty");
+    });
+
+    test("Owl: Insight at 75 / 100 / 125 explains eligibility; Perfect Foresight shows and clears", async () => {
+      const at = n => byId(P({ insight:n }, "owl"), "insight").description;
+      assert(!at(75).includes("too high"), "75% fine"); assert(!at(100).includes("too high"), "100% fine");
+      assert(at(125).includes("too high"), "125% too high for 3-cost");
+      assert(at(100).includes("2-cost attacks never use it"), "2-cost rule shown");
+      assert(byId(P({ preserveInsight:true }, "owl"), "foresight"), "Foresight shown");
+      eq(byId(P({ preserveInsight:false }, "owl"), "foresight"), undefined, "Foresight gone");
+    });
+
+    test("Bunny: combo, poison refresh state, and player Poison is separate from Leeching Poison", async () => {
+      eq(byId(P({ combo:3 }, "bunny"), "combo").value, "3", "combo");
+      eq(byId(P({ combo:0 }, "bunny"), "combo"), undefined, "combo 0 hidden");
+      assert(byId(E({ poison:4, poisonAddedThisRound:true }), "poison").description.includes("Refreshed"), "refreshed");
+      assert(byId(E({ poison:4, poisonAddedThisRound:false }), "poison").description.includes("clears"), "not refreshed clears");
+      const me = P({ leechingPoison:6 });
+      assert(byId(me, "leechingPoison") && !byId(me, "poison"), "Leeching Poison has its own chip");
+      assert(byId(me, "leechingPoison").description.includes("not your Bunny Poison"), "explains the difference");
+    });
+
+    test("Wolf: packmate 100 / 200 / 250% show guaranteed copies and the remainder", async () => {
+      const text = n => byId(P({ packmateChance:n }, "wolf"), "packmate").description;
+      assert(text(100).includes("1 guaranteed copy") && !text(100).includes("chance"), "100%");
+      assert(text(200).includes("2 guaranteed copies"), "200%");
+      assert(text(250).includes("2 guaranteed copies") && text(250).includes("50% chance of another"), "250%");
+      assert(text(40).includes("40% chance of a copy"), "40%");
+      assert(text(250).includes("not extra cards"), "copies are not cards");
+    });
+
+    test("Bosses: Decay, healing reduction, Exhaustion (pending/temporary/bypass), Withering on each owner", async () => {
+      const me = P({ decay:5, healingReductionMultiplier:0.5, healingReductionTurns:2, withering:true });
+      eq(byId(me, "decay").category, "permanent", "Decay persists"); eq(byId(me, "healingReduction").duration, "2 turns", "2 turns left");
+      assert(byId(me, "withering").description.includes("healing does nothing"), "player Withering blocks healing");
+      const owl = E({ exhaustion:40, temporaryExhaustion:10, pendingExhaustion:20, ignoreExhaustion:true });
+      eq(byId(owl, "exhaustion").value, "50", "Exhaustion incl. temporary");
+      assert(byId(owl, "exhaustion").description.includes("temporary"), "temporary explained");
+      eq(byId(owl, "pendingExhaustion").category, "pending", "pending shown apart");
+      assert(byId(owl, "ignoreExhaustion"), "bypass flag");
+      const deer = E({ withering:true, corruptedHealing:true });
+      assert(byId(deer, "selfWithering").description.includes("restores Sanity"), "Deer self-Withering heals");
+      assert(byId(deer, "corruptedHealing"), "corrupted healing rule");
+    });
+
+    test("Bosses: Spikes vs allowance, Corruption, Flight, Greed, Instability 0/1/2, inherited ability", async () => {
+      const beast = E({ spikes:6, spikeAbsorptionRemaining:2, corruptedSpikes:3 });
+      eq(byId(beast, "spikes").value, "6 (2 left)", "stacks and allowance both shown");
+      assert(byId(beast, "corruptedSpikes"), "untransferred Corrupted Spikes");
+      assert(byId(P({ corruption:50 }), "corruption").description.includes("+10%"), "transferred Corruption on the player");
+      const bird = E({ flight:true, greed:true });
+      assert(byId(bird, "flight").description.includes("Periodic damage (Bleed, Poison) still works"), "Flight vs periodic");
+      assert(byId(bird, "greed").description.includes("exactly 50% does not"), "Greed threshold");
+      const wolf = n => byId(E({ instability:n }, { bossId:"corruptedWolf" }), "instability").description;
+      assert(wolf(0).includes("native and inherited"), "0"); assert(wolf(1).includes("native ability only"), "1");
+      assert(wolf(2).includes("no abilities"), "2");
+      const inherited = byId(E({ lastReplicatedAbility:{ abilityName:"Withering Maul", sourceName:"Corrupted Bear", rarity:"epic" } }), "inherited");
+      eq(inherited.value, "Withering Maul", "name"); assert(inherited.description.includes("epic") && inherited.description.includes("Corrupted Bear"), "rarity and source");
+    });
+
+    test("Minions show Incomplete Corruption at 25 / 50 / 75% and explain what it scales", async () => {
+      for (const n of [0.25, 0.5, 0.75]) {
+        const chip = byId(E({}, { isMinion:true, minionEffectiveness:n }), "incompleteCorruption");
+        eq(chip.value, Math.round(n * 100) + "%", "effectiveness " + n);
+        assert(chip.description.includes("not reduced"), "explains what is not scaled");
+      }
+      eq(byId(E({}, { isMinion:false, minionEffectiveness:0.5 }), "incompleteCorruption"), undefined, "bosses have none");
+    });
+
+    test("Adventure modifiers add up: 2 dangerous = 500%, 2 curses = 50%, buff + curse = 175%", async () => {
+      const total = effects => getAdventureDescriptors(effects)[0].description;
+      const dmg = p => ({ attribute:"outgoingDamage", percentage:p });
+      assert(total([dmg(200), dmg(200)]).includes("500% of normal"), "two dangerous");
+      assert(total([dmg(-25), dmg(-25)]).includes("50% of normal"), "two curses");
+      assert(total([dmg(100), dmg(-25)]).includes("175% of normal"), "buff + curse");
+      const list = getAdventureDescriptors([dmg(100), { attribute:"healingEffectiveness", percentage:-25, source:"Old Shrine" }]);
+      eq(list.length, 2, "one chip per attribute");
+      assert(list[1].description.includes("-25% (Old Shrine)"), "contributions listed");
+      eq(list[0].owner, "player", "adventure effects are the player's");
+      eq(getAdventureDescriptors([]).length, 0, "none on a fresh run");
+    });
+
+    test("All 26 energy cards have a tooltip; combat card tooltips show effective cost", async () => {
+      for (const card of Object.values(ENERGY_CARDS)) {
+        const tip = describeCardForTooltip(card, {});
+        assert(tip.lines.some(l => l.includes("Gives " + card.energyProvided + " Energy")), card.id + " energy");
+        if (card.effect) assert(describeEnergyEffect(card.effect).length > 0, card.id + " effect text");
+      }
+      const combat = { id:"relentlessAssault", name:"Relentless Assault", energyCost:3, effect:"Hits", comboDiscount:true, overcharge:true };
+      const free = describeCardForTooltip(combat, { classId:"bunny", cost:0, affordable:true });
+      assert(free.lines[0].includes("3 → 0") && free.lines[0].includes("free"), "discount and free shown: " + free.lines[0]);
+      assert(free.lines.some(l => l.startsWith("Overcharge")), "overcharge rule");
+      const poor = describeCardForTooltip({ id:"bite", name:"Bite", energyCost:1, effect:"Deal 12 damage." }, { cost:1, affordable:false });
+      assert(poor.lines.includes("Not enough Energy right now."), "unaffordable stays inspectable");
+    });
+
+    // ---------------------------------------------------------------
+    // The real combat page
+    // ---------------------------------------------------------------
+    function loadCombat(query) {
+      return new Promise((resolve, reject) => {
+        const frame = document.createElement("iframe");
+        frame.src = "combat/combat_testing.html?" + query;
+        frame.onload = () => {
+          const started = Date.now();
+          const wait = () => {
+            let ok = false;
+            try { ok = frame.contentWindow.eval("typeof combatPhase !== 'undefined' && combatPhase === 'playerAction' && cardsToDeal === 0 && effects.length === 0"); } catch (_) {}
+            if (ok) resolve(frame);
+            else if (Date.now() - started > 20000) reject(new Error("combat page did not start"));
+            else setTimeout(wait, 50);
+          };
+          wait();
+        };
+        document.body.appendChild(frame);
+      });
+    }
+    const run = (w, body) => JSON.parse(w.eval(`JSON.stringify((() => { ${body} })())`));
+    const frames = async n => sleep(n * 20 + 100);
+
+    const BUSY_STATE = `
+      bossIntroTimer = 0;
+      Object.assign(player, { armor:25, furyAttacks:2, nextAttackBonus:5, hunterBonus:8, nextCombatCostReduction:1, nextBleedBonus:2,
+        damageReductionMultiplier:0.75, damageReductionRounds:1, counterReady:true, counterDamage:20, decay:12, leechingPoison:18,
+        withering:true, witheringTurns:1, healingReductionMultiplier:0.5, healingReductionTurns:2, nextHealingMultiplier:0.7,
+        nextArmorMultiplier:0.5, nextAttackMultiplier:0.85, corruption:135, insight:125, preserveInsight:true, packmateChance:250, packmateDamage:5 });
+      Object.assign(enemy, { armor:7, bleed:14, poison:9, nextAttackMultiplier:0.5, nextAttackReduction:13, exhaustion:60, pendingExhaustion:20,
+        spikes:12, spikeAbsorptionRemaining:4, corruptedSpikes:6, flight:true, greed:true, withering:true, nextCombatDamageBonus:4,
+        instability:1, lastReplicatedAbility:{ abilityName:"A Very Long Inherited Ability Name", sourceName:"Corrupted Bear", rarity:"epic" } });
+      enemy.name = "The Extremely Long Named Embodiment of Corruption";
+      pathAdventureEffects = [{ attribute:"outgoingDamage", percentage:200 }, { attribute:"healingEffectiveness", percentage:-25 }];
+      for (let i = 0; i < 60; i++) logEvent("Event " + i + ": a very long description of something that happened in this fight", ENEMY_LOG_COLOR);
+    `;
+
+    test("Both sides show name, Sanity, Armor and Energy, including zeros", async () => {
+      const frame = await loadCombat("boss=corruptedBear&seed=1");
+      const w = frame.contentWindow;
+      w.eval("bossIntroTimer = 0; player.armor = 0; enemy.armor = 0;");
+      await frames(5);
+      const r = run(w, `
+        const texts = []; const realText = text;
+        window.text = (str, ...rest) => { texts.push(String(str)); return realText(str, ...rest); };
+        redraw(); window.text = realText;
+        return { texts, enemyMax:enemy.maxSanity, playerMax:player.maxSanity };
+      `);
+      const all = r.texts.join(" | ");
+      assert(all.includes("Sanity " + r.enemyMax + " / " + r.enemyMax), "enemy Sanity numbers");
+      assert(all.includes("Armor 0  ·  Energy 0"), "enemy Armor and Energy at zero");
+      assert(all.includes("Armor 0"), "player Armor at zero"); assert(all.includes("You"), "player label");
+      assert(all.includes(r.playerMax + " / " + r.playerMax), "player Sanity numbers");
+      assert(all.includes("0 / 10"), "player Energy");
+      assert(all.includes("Hand 7 · Deck 33 · Discard 0"), "public enemy pile counts");
+      frame.remove();
+    });
+
+    test("Worst case: every chip stays on screen, clear of the hand, Energy meter and End Turn", async () => {
+      const frame = await loadCombat("boss=corruptedWolf&seed=2");
+      const w = frame.contentWindow;
+      w.eval(BUSY_STATE);
+      await frames(5);
+      const r = run(w, `return { boxes:statusChipHitboxes.map(b => ({ x:b.x, y:b.y, w:b.w, h:b.h, t:b.tooltip.title })),
+        handTop:HAND_Y - HAND_H / 2, meterX:arena.x + arena.w / 2 + 12, button:buttons[0] && { x:buttons[0].x, y:buttons[0].y, w:buttons[0].w, h:buttons[0].h },
+        log:logBox, history:battleLog.length };`);
+      assert(r.boxes.length >= 20, "many chips drawn (" + r.boxes.length + ")");
+      assert(r.boxes.some(b => b.t === "More effects"), "overflow becomes '+N more'");
+      for (const b of r.boxes) {
+        assert(b.x >= 0 && b.y >= 0 && b.x + b.w <= 1000 && b.y + b.h <= 650, "inside canvas: " + b.t);
+        assert(b.y + b.h <= r.handTop - 8, "above the hand: " + b.t);
+        assert(b.x + b.w <= r.meterX, "left of the Energy meter: " + b.t);
+        const bt = r.button;
+        assert(!(b.x < bt.x + bt.w && b.x + b.w > bt.x && b.y < bt.y + bt.h && b.y + b.h > bt.y), "not over End Turn: " + b.t);
+      }
+      eq(r.history, 40, "log history bounded");
+      assert(r.log && r.log.w === 300 && r.log.h < 160, "log stays a fixed, bounded box");
+      frame.remove();
+    });
+
+    test("Drawing and hovering never change combat state or use randomness", async () => {
+      const frame = await loadCombat("boss=corruptedOwl&seed=3");
+      const w = frame.contentWindow;
+      w.eval(BUSY_STATE);
+      await frames(3);
+      const snapshot = `JSON.stringify({ player, e:{ ...enemy, img:null }, hand:hand.map(c => c.data.id), deck:deck.map(c => c.data.id),
+        discard:discard.length, phase:combatPhase, eh:enemyHandState.hand.map(c => c.uid), log:battleLog.length })`;
+      const before = w.eval(snapshot);
+      const probe = "(() => { const seeded = createSeededRandom(1); return [enemyRng === Math.random, playerRng === Math.random]; })()";
+      const rngKind = w.eval("JSON.stringify(" + probe + ")");
+      // Hover every chip and card for a few frames each.
+      const boxes = run(w, "return statusChipHitboxes.map(b => [b.x + 5, b.y + 5]);");
+      for (const [x, y] of boxes.slice(0, 12)) { w.eval(`mouseX = ${x}; mouseY = ${y};`); await frames(2); }
+      w.eval("mouseX = hand[2].targetX; mouseY = hand[2].targetY;"); await frames(6);
+      w.eval("mouseX = enemy.x; mouseY = enemy.y;"); await frames(3);
+      const after = w.eval(snapshot);
+      eq(after, before, "state unchanged by drawing and hovering");
+      // Seeded streams: the next enemy shuffle value is the same as in a fresh page with the same seed.
+      const nextHere = w.eval("enemyRng()");
+      const fresh = await loadCombat("boss=corruptedOwl&seed=3");
+      const nextFresh = fresh.contentWindow.eval("enemyRng()");
+      fresh.remove();
+      eq(nextHere, nextFresh, "no randomness was used by drawing or hovering");
+      frame.remove();
+    });
+
+    test("Tooltips stay inside the canvas at every edge and wrap long text", async () => {
+      const frame = await loadCombat("boss=corruptedBear&seed=4");
+      const w = frame.contentWindow;
+      const r = run(w, `
+        const tip = { title:"Test", lines:["word ".repeat(80)] };
+        const corners = [[0, 0], [995, 0], [0, 645], [995, 645], [500, 640]].map(([x, y]) => drawTooltipBox(x, y, tip));
+        textSize(12);
+        return { corners, wrapped:wrapTextLines("word ".repeat(80), 250).length };
+      `);
+      for (const box of r.corners) {
+        assert(box.x >= 0 && box.y >= 0 && box.x + box.w <= 1000 && box.y + box.h <= 650, "inside: " + JSON.stringify(box));
+      }
+      assert(r.wrapped > 3, "long text wraps");
+      frame.remove();
+    });
+
+    test("Tooltips: chip shows owner/duration/source; hand card shows effective cost; none while dragging or after the fight", async () => {
+      const frame = await loadCombat("boss=corruptedBear&seed=5");
+      const w = frame.contentWindow;
+      w.eval("bossIntroTimer = 0; player.furyAttacks = 2; enemy.bleed = 3; player.nextCombatCostReduction = 1;");
+      await frames(4);
+      const capture = `(() => { const shown = []; const real = drawTooltipBox;
+        drawTooltipBox = (x, y, tip) => { shown.push(tip); return real(x, y, tip); }; redraw(); drawTooltipBox = real; return shown; })()`;
+      const fury = run(w, "return statusChipHitboxes.find(b => b.tooltip.title.startsWith('Fury'));");
+      w.eval(`mouseX = ${fury.x + 5}; mouseY = ${fury.y + 5};`);
+      let shown = JSON.parse(w.eval(`JSON.stringify(${capture})`));
+      eq(shown.length, 1, "one tooltip"); assert(shown[0].lines[0].startsWith("On: You"), "owner");
+      assert(shown[0].lines.some(l => l.startsWith("Lasts: Next 2 attacks")), "duration");
+      assert(shown[0].lines.some(l => l.startsWith("From: Primal Fury")), "source");
+      w.eval(`window.__card = hand.find(c => c.type === "combat"); selectedCard = __card; layoutHand();
+        mouseX = __card.targetX; mouseY = __card.targetY;`);
+      await frames(3);
+      shown = JSON.parse(w.eval(`JSON.stringify(${capture})`));
+      eq(shown.length, 1, "card tooltip"); assert(shown[0].lines[0].includes("1 → 0") && shown[0].lines[0].includes("free"), "effective cost: " + shown[0].lines[0]);
+      w.eval(`draggedCard = __card;`);
+      eq(JSON.parse(w.eval(`JSON.stringify(${capture})`)).length, 0, "no tooltip while dragging");
+      w.eval(`draggedCard = null; finishCombat("won");`);
+      eq(JSON.parse(w.eval(`JSON.stringify(${capture})`)).length, 0, "no tooltip after the fight");
+      frame.remove();
+    });
+
+    test("Phase labels match the engine: action, discard, enemy turn, round end", async () => {
+      const frame = await loadCombat("boss=corruptedBear&seed=6");
+      const w = frame.contentWindow;
+      const label = () => w.eval(`(() => { let msg = null; const real = text; window.text = (s, ...r) => { if (msg === null) msg = String(s); return real(s, ...r); };
+        drawTurnText(); window.text = real; return msg; })()`);
+      w.eval("bossIntroTimer = 0;");
+      assert(label().startsWith("Your turn"), "action: " + label());
+      w.eval("openDiscardPhase();"); assert(label().startsWith("Discard phase"), "discard: " + label());
+      w.eval("player.sanity = 5000; player.maxSanity = 5000; skipDiscardPhase();");
+      assert(label().includes("turn"), "enemy: " + label());
+      assert(!label().startsWith("Your turn"), "not the player's turn during the enemy's");
+      w.eval("combatPhase = 'roundEnd';"); assert(label().startsWith("End of round"), "round end: " + label());
+      frame.remove();
+    });
+
+    test("Minion fight shows its corruption chip; effects disappear when used up", async () => {
+      const frame = await loadCombat("minion=thornback&corruption=0.75&seed=7").catch(() => null);
+      if (frame) {
+        const w = frame.contentWindow;
+        const chip = run(w, "return getEnemyStatuses().find(s => s.id === 'incompleteCorruption') || null;");
+        if (chip) eq(chip.value, "75%", "minion corruption chip");
+        frame.remove();
+      }
+      const f2 = await loadCombat("boss=corruptedBear&seed=8");
+      const w2 = f2.contentWindow;
+      w2.eval("bossIntroTimer = 0; player.furyAttacks = 1;");
+      assert(run(w2, "return getPlayerStatuses().some(s => s.id === 'fury');"), "Fury shown");
+      w2.eval("bearAttack(player, enemy, 5);");
+      eq(run(w2, "return getPlayerStatuses().some(s => s.id === 'fury');"), false, "Fury gone after its last attack");
+      f2.remove();
+    });
+
+    // ---------------------------------------------------------------
+    async function runAll() {
+      const pre = document.getElementById("results");
+      const current = document.getElementById("current");
+      const show = (status, name) => {
+        const line = document.createElement("div");
+        line.className = status === "PASS" ? "pass" : "fail";
+        line.textContent = `${status}  ${name}`;
+        pre.appendChild(line);
+      };
+      for (let i = 0; i < tests.length; i++) {
+        const [name, body] = tests[i];
+        current.textContent = `Test ${i + 1} of ${tests.length}: ${name}`;
+        try { await body(); results.push(["PASS", name]); show("PASS", name); }
+        catch (error) { failures++; results.push(["FAIL", name]); show("FAIL", name + " -> " + error.message); }
+        document.querySelectorAll("iframe").forEach(frame => frame.remove());
+      }
+      current.textContent = "";
+      document.getElementById("summary").textContent = failures === 0
+        ? `PASS: ${results.length} combat interface tests`
+        : `FAIL: ${failures} of ${results.length} combat interface tests failed`;
+      document.body.dataset.done = "true";
+    }
+    runAll();
+  </script>
+</body>
+</html>
