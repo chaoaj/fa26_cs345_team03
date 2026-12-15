@@ -2571,27 +2571,9 @@ function playEnergyCard(card) {
         applyEnergyEffect(card.data.effect);
       };
 
-      if (activeClassId === "wolf" && typeof wolfReplicateEnergy === "function") {
-        // Packmates repeat the whole card (Energy first, so it can be spent).
-        const copies = wolfReplicateEnergy(player, resolveEnergyCard);
-        if (copies > 0 && typeof emitAchievementEvent === "function") {
-          emitAchievementEvent("packmatesResolved", {
-            actor: player,
-            target: enemy,
-            copies,
-            healing: 0,
-            abilityType: "energy"
-          });
-        }
-        if (copies > 0) {
-          logEvent(
-            card.name + " repeated by " + copies + " packmate" + (copies === 1 ? "" : "s"),
-            ENERGY_LOG_COLOR
-          );
-        }
-      } else {
-        resolveEnergyCard();
-      }
+      // Energy cards resolve exactly once for every class.
+      // Wolf Packmates replicate combat effects only.
+      resolveEnergyCard();
 
       achievementEnergyGenerated = Math.max(0, player.energy - before.energy);
 

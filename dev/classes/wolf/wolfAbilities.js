@@ -48,13 +48,6 @@ function wolfResolve(p,t,chance,effect,rng=Math.random) {
   }
   return {packmates:copies,damage:damage+copies*(damage>0?damage+(p.packmateDamage??0):0)};
 }
-// Energy resolver supplies a callback for ordinary resolved effects only.
-// Apply packmate-specific bonuses once, before calling this function.
-function wolfReplicateEnergy(p,applyResolvedEffect,rng=Math.random) {
-  const copies=wolfCount(p,rng);
-  for(let i=0;i<=copies;i++) applyResolvedEffect();
-  return copies;
-}
 function wolfEndRound(p) { p.packmateChance=0; p.packmateDamage=0; }
 
 function wolfFangStrike(p,t,c={combo:0,overcharge:0}) {

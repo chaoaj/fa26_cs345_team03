@@ -302,14 +302,14 @@
       frame.remove();
     });
 
-    test("Wolf packmates repeat an energy card (Energy and effect)", async () => {
+    test("Wolf Energy cards played from hand generate Energy only once", async () => {
       const { frame, w } = await freshFight(12);
       ensureEnergyInHand(w);
       w.eval(`activeClassId = "wolf"; player.packmateChance = 100; player.energy = 0;
         window.__card = hand.find(c => c.type === 'energy'); window.__gain = __card.data.energyProvided;
         playCard(__card);`);
       await until(w, "!busy");
-      eq(w.eval("player.energy"), Math.min(10, 2 * w.eval("__gain")), "card resolved twice");
+      eq(w.eval("player.energy"), Math.min(10, w.eval("__gain")), "card resolved once");
       w.eval(`activeClassId = "bear";`);
       frame.remove();
     });
@@ -663,17 +663,24 @@
       frame.remove();
     });
 
-    test("Wolf energy copies send one packmate achievement event", async () => {
+    test("Wolf Energy cards resolve once without Packmate replication", async () => {
       const { frame, w } = await freshFight(26);
-      ensureEnergyInHand(w);
       w.eval(`window.__events = []; const realEmit = emitAchievementEvent;
-        emitAchievementEvent = (name, data) => { __events.push({ name, type:data && data.abilityType, copies:data && data.copies }); return realEmit(name, data); };
-        activeClassId = "wolf"; player.packmateChance = 100; player.energy = 0;
-        playCard(hand.find(c => c.type === "energy"));`);
+        emitAchievementEvent = (name, data) => {
+          __events.push({ name, type:data && data.abilityType, copies:data && data.copies });
+          return realEmit(name, data);
+        };
+        activeClassId = "wolf";
+        player = createCharacter("wolf");
+        player.packmateChance = 100;
+        player.energy = 0;
+        window.__energyCard = makeCard("Pack Instinct", "energy", ENERGY_CARDS.packInstinct);
+        playEnergyCard(__energyCard);`);
       await until(w, "!busy");
       const events = JSON.parse(w.eval("JSON.stringify(__events.filter(e => e.name === 'packmatesResolved'))"));
-      eq(events.length, 1, "one event"); eq(events[0].type, "energy", "energy copy"); eq(events[0].copies, 1, "one copy");
-      w.eval(`activeClassId = "bear";`);
+      eq(w.eval("player.energy"), 1, "Energy generated exactly once");
+      eq(w.eval("player.packmateChance"), 110, "Packmate bonus applied exactly once");
+      eq(events.length, 0, "Energy produces no Packmate copies");
       frame.remove();
     });
 
