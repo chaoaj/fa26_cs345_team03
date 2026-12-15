@@ -50,7 +50,7 @@ iframe {
 
 <h1>Whimsy & Woe</h1>
 <h2>Class Integration Testing</h2>
-<p>Stage 1: Character, boss and starter deck initialization.</p>
+<p>Stage 2: Initialization and three automated combat rounds.</p>
 
 <select id="classFilter">
     <option value="all">All Classes</option>
@@ -129,6 +129,205 @@ async function until(w, expression, timeout = 30000) {
     throw new Error("Timeout: " + expression);
 }
 
+
+const ROUND_LIMIT = 3;
+
+const ROUND_READY =
+    "combatPhase === 'playerAction' && !busy && " +
+    "cardsToDeal === 0 && effects.length === 0";
+
+const ACTION_READY =
+    "combatPhase === 'over' || " +
+    "(!busy && effects.length === 0)";
+
+function combatSnapshot(w) {
+    return w.eval(`({
+        phase: combatPhase,
+        outcome: combatOutcome,
+        playerSanity: player.sanity,
+        playerMaxSanity: player.maxSanity,
+        enemySanity: enemy.sanity,
+        energy: player.energy,
+        armor: player.armor ?? 0,
+        hand: hand.length,
+        deck: deck.length,
+        board: board.length,
+        discard: discard.length,
+        total: hand.length + deck.length +
+               board.length + discard.length
+    })`);
+}
+
+function validateCombatState(state, context) {
+    assert(state.total === 40,
+        context + ": Card conservation failed");
+
+    assert(Number.isFinite(state.energy) &&
+        state.energy >= 0,
+        context + ": Invalid Energy");
+
+    assert(Number.isFinite(state.playerSanity),
+        context + ": Invalid player Sanity");
+
+    assert(Number.isFinite(state.enemySanity),
+        context + ": Invalid enemy Sanity");
+
+    assert(Number.isFinite(state.armor) &&
+        state.armor >= 0,
+        context + ": Invalid armor");
+}
+
+async function testCombatRounds(w) {
+    const rounds = [];
+
+    for (let round = 1; round <= ROUND_LIMIT; round++) {
+        await until(w,
+            `(${ROUND_READY}) || combatPhase === 'over'`,
+            60000
+        );
+
+        if (w.eval("combatPhase === 'over'")) break;
+
+        const report = {
+            round,
+            before: combatSnapshot(w),
+            actions: []
+        };
+
+        assert(report.before.hand === 7,
+            "Round " + round + ": Incorrect hand size");
+
+        validateCombatState(report.before, "Round start");
+
+        // Play naturally drawn, legal Energy cards.
+        for (let i = 0; i < 7; i++) {
+            const action = w.eval(`(() => {
+                if (combatPhase !== "playerAction") return null;
+
+                const card = hand.find(c =>
+                    c.type === "energy" &&
+                    canPlayCard(c) &&
+                    player.energy < MAX_ENERGY
+                );
+
+                if (!card) return null;
+
+                const result = {
+                    type: "energy",
+                    id: card.data.id,
+                    energyBefore: player.energy
+                };
+
+                playCard(card);
+                return result;
+            })()`);
+
+            if (!action) break;
+
+            await until(w, ACTION_READY, 30000);
+
+            action.after = combatSnapshot(w);
+            validateCombatState(action.after, action.id);
+            report.actions.push(action);
+
+            if (action.after.phase !== "playerAction") break;
+        }
+
+        // Play one affordable combat card.
+        const attack = w.eval(`(() => {
+            if (combatPhase !== "playerAction") return null;
+
+            const card = hand.find(c =>
+                c.type === "combat" &&
+                canPlayCard(c) &&
+                player.energy >= getCardCost(c)
+            );
+
+            if (!card) return null;
+
+            const result = {
+                type: "combat",
+                id: card.data.id,
+                cost: getCardCost(card),
+                energyBefore: player.energy,
+                enemySanityBefore: enemy.sanity
+            };
+
+            playCard(card);
+
+            if (!canAim(card)) {
+                throw new Error("Played card cannot attack");
+            }
+
+            performAttack(card);
+
+            result.energyAfterPayment = player.energy;
+
+            return result;
+        })()`);
+
+        if (attack) {
+            assert(
+                attack.energyAfterPayment ===
+                attack.energyBefore - attack.cost,
+                attack.id + ": Incorrect Energy payment"
+            );
+
+            await until(w, ACTION_READY, 30000);
+
+            attack.after = combatSnapshot(w);
+            validateCombatState(attack.after, attack.id);
+            report.actions.push(attack);
+        }
+
+        // End the turn through the normal discard interface.
+        if (w.eval("combatPhase !== 'over'")) {
+            w.eval(`
+                if (combatPhase === "playerAction") {
+                    openDiscardPhase();
+                }
+
+                if (combatPhase === "playerDiscard") {
+                    if (hand.length > 0) {
+                        toggleDiscardSelection(hand[0]);
+                        confirmDiscardPhase();
+                    } else {
+                        skipDiscardPhase();
+                    }
+                }
+            `);
+
+            await until(w,
+                `(${ROUND_READY}) || combatPhase === 'over'`,
+                60000
+            );
+        }
+
+        report.after = combatSnapshot(w);
+        validateCombatState(report.after, "Round end");
+
+        if (report.after.phase !== "over") {
+            assert(report.after.hand === 7,
+                "Hand did not refill to seven cards");
+
+            assert(report.after.energy === 0,
+                "Energy did not reset");
+
+            assert(report.after.board === 0,
+                "Arena was not cleared");
+
+            assert(report.after.discard === 0,
+                "Discard pile was not recycled");
+        }
+
+        rounds.push(report);
+
+        if (report.after.phase === "over") break;
+    }
+
+    return rounds;
+}
+
 async function testMatchup(classId, bossId, seed) {
     const frame = document.createElement("iframe");
 
@@ -186,6 +385,8 @@ async function testMatchup(classId, bossId, seed) {
     assert(state.starterMatches, "Starter deck contents differ");
     assert(state.sanity === state.maxSanity, "Incorrect starting Sanity");
 
+    state.rounds = await testCombatRounds(w);
+    state.finalState = combatSnapshot(w);
     return state;
 }
 
