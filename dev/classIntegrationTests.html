@@ -256,11 +256,71 @@ async function testCombatRounds(w) {
         const attack = w.eval(`(() => {
             if (combatPhase !== "playerAction") return null;
 
-            const card = hand.find(c =>
-                c.type === "combat" &&
-                canPlayCard(c) &&
-                player.energy >= getCardCost(c)
-            );
+            const playable = hand.filter(c =>
+                    c.type === "combat" &&
+                    canPlayCard(c) &&
+                    player.energy >= getCardCost(c)
+                );
+
+                let card = playable[0];
+
+                if (${FULL_ENCOUNTER} &&
+                    activeClassId === "wolf") {
+
+                    const setup = {
+                        packFormation: 120,
+                        rallyingHowl: 110,
+                        alphasCommand: 130,
+                        callOfTheWild: 140
+                    };
+
+                    const attacks = {
+                        flankingAttack: 95,
+                        swiftFang: 85,
+                        coordinatedStrike: 80,
+                        savageClaw: 75,
+                        fangStrike: 65,
+                        huntingGrounds: 60,
+                        predatoryInstinct: 85,
+                        packTactics: 95,
+                        moonlitHunt: 100
+                    };
+
+                    const missingSanity =
+                        player.maxSanity - player.sanity;
+
+                    function score(c) {
+                        const id = c.data.id;
+                        const cost = getCardCost(c);
+
+                        if (id in setup) {
+                            const canFollowUp = playable.some(other =>
+                                other !== c &&
+                                other.data.id in attacks &&
+                                getCardCost(other) + cost
+                                    <= player.energy
+                            );
+
+                            return canFollowUp
+                                ? setup[id]
+                                : -100;
+                        }
+
+                        if (id === "packBond" ||
+                            id === "unwaveringLoyalty") {
+
+                            if (missingSanity >= 25) return 105;
+                            if (missingSanity >= 10) return 70;
+                            return -100;
+                        }
+
+                        return attacks[id] ?? 0;
+                    }
+
+                    card = playable
+                        .filter(c => score(c) >= 0)
+                        .sort((a, b) => score(b) - score(a))[0];
+                }
 
             if (!card) return null;
 
