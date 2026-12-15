@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Whimsy & Woe - Class Integration Tests</title>
+<style>
+body {
+    background: #150d1f;
+    color: #f5e8d0;
+    font-family: Georgia, serif;
+    padding: 24px;
+}
+h1 { color: #f1d39b; }
+button, select {
+    background: #39254b;
+    color: #f5e8d0;
+    border: 1px solid #9573b4;
+    border-radius: 6px;
+    padding: 10px;
+    margin: 4px;
+}
+button:disabled { opacity: 0.5; }
+table {
+    border-collapse: collapse;
+    width: 100%;
+    max-width: 850px;
+    margin: 20px 0;
+}
+td, th {
+    border: 1px solid #59436c;
+    padding: 12px;
+    text-align: center;
+}
+th { background: #39254b; }
+.pass { color: #a9e3b4; }
+.fail { color: #ff8a8a; }
+.running { color: #f1c96e; }
+iframe {
+    width: 1000px;
+    height: 650px;
+    border: 1px solid #9573b4;
+    transform: scale(0.65);
+    transform-origin: top left;
+}
+#preview { height: 440px; }
+#results { white-space: pre-wrap; }
+</style>
+</head>
+<body>
+
+<h1>Whimsy & Woe</h1>
+<h2>Class Integration Testing</h2>
+<p>Stage 1: Character, boss and starter deck initialization.</p>
+
+<select id="classFilter">
+    <option value="all">All Classes</option>
+    <option value="bear">Bear</option>
+    <option value="owl">Owl</option>
+    <option value="bunny">Rabbit</option>
+    <option value="wolf">Wolf</option>
+</select>
+
+<select id="bossFilter">
+    <option value="all">All Bosses</option>
+</select>
+
+<button id="run">Run Tests</button>
+<button id="export">Export Results</button>
+
+<h2 id="summary">Ready</h2>
+<table id="matrix"></table>
+<h3 id="current">Waiting to start</h3>
+<div id="preview"></div>
+<pre id="results"></pre>
+
+<script>
+const classes = {
+    bear: "Bear",
+    owl: "Owl",
+    bunny: "Rabbit",
+    wolf: "Wolf"
+};
+
+const bosses = {
+    corruptedBear: "Corrupted Bear",
+    corruptedOwl: "Corrupted Owl",
+    corruptedDeer: "Corrupted Deer",
+    corruptedSpikyBeast: "Spiky Beast",
+    corruptedBird: "Corrupted Bird",
+    corruptedRabbit: "Corrupted Rabbit",
+    corruptedWolf: "Corrupted Wolf"
+};
+
+const results = [];
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+for (const [id, name] of Object.entries(bosses)) {
+    $("bossFilter").add(new Option(name, id));
+}
+
+function buildMatrix() {
+    $("matrix").innerHTML =
+        "<tr><th>Boss</th>" +
+        Object.values(classes).map(c => `<th>${c}</th>`).join("") +
+        "</tr>" +
+        Object.entries(bosses).map(([id, name]) =>
+            `<tr><th>${name}</th>` +
+            Object.keys(classes).map(c =>
+                `<td id="${c}-${id}">Pending</td>`
+            ).join("") + "</tr>"
+        ).join("");
+}
+
+function assert(condition, message) {
+    if (!condition) throw new Error(message);
+}
+
+async function until(w, expression, timeout = 30000) {
+    const start = Date.now();
+
+    while (Date.now() - start < timeout) {
+        try {
+            if (w.eval(expression)) return;
+        } catch (_) {}
+        await sleep(50);
+    }
+
+    throw new Error("Timeout: " + expression);
+}
+
+async function testMatchup(classId, bossId, seed) {
+    const frame = document.createElement("iframe");
+
+    const params = new URLSearchParams({
+        boss: bossId,
+        seed: String(seed),
+        testClass: classId
+    });
+
+    frame.src = "combat/combat_testing.html?" + params.toString();
+    $("preview").replaceChildren(frame);
+
+    const w = frame.contentWindow;
+
+    await until(w,
+        "typeof player !== 'undefined' && !!player && " +
+        "combatPhase === 'playerAction' && !busy && " +
+        "cardsToDeal === 0 && effects.length === 0"
+    );
+
+    const state = w.eval(`(() => {
+        const cards = [...hand, ...deck, ...board, ...discard];
+        const combat = cards.filter(c => c.type === "combat");
+        const energy = cards.filter(c => c.type === "energy");
+
+        return {
+            classId: activeClassId,
+            bossId: activeBoss?.id,
+            sanity: player.sanity,
+            maxSanity: player.maxSanity,
+            hand: hand.length,
+            deck: deck.length,
+            total: cards.length,
+            combat: combat.length,
+            energy: energy.length,
+            invalidCards: combat.filter(c =>
+                !classInfo.abilities.some(a => a.id === c.data.id)
+            ).map(c => c.name),
+            starterMatches:
+                cards.map(c => c.data.id).sort().join("|") ===
+                createStarterDeck(activeClassId).cards.sort().join("|"),
+            deckError
+        };
+    })()`);
+
+    assert(state.classId === classId, "Incorrect player class");
+    assert(state.bossId === bossId, "Incorrect boss");
+    assert(!state.deckError, "Deck validation failed");
+    assert(state.hand === 7, "Expected seven starting cards");
+    assert(state.deck === 33, "Expected 33 remaining cards");
+    assert(state.total === 40, "Expected 40 total cards");
+    assert(state.combat >= 10, "Insufficient combat cards");
+    assert(state.energy >= 10, "Insufficient Energy cards");
+    assert(state.invalidCards.length === 0, "Foreign class cards");
+    assert(state.starterMatches, "Starter deck contents differ");
+    assert(state.sanity === state.maxSanity, "Incorrect starting Sanity");
+
+    return state;
+}
+
+async function runTests() {
+    $("run").disabled = true;
+    results.length = 0;
+    $("results").textContent = "";
+    buildMatrix();
+
+    const selectedClasses = Object.keys(classes).filter(
+        c => $("classFilter").value === "all" ||
+             $("classFilter").value === c
+    );
+
+    const selectedBosses = Object.keys(bosses).filter(
+        b => $("bossFilter").value === "all" ||
+             $("bossFilter").value === b
+    );
+
+    const total = selectedClasses.length * selectedBosses.length;
+    let passed = 0;
+    let failed = 0;
+
+    for (const classId of selectedClasses) {
+        for (const bossId of selectedBosses) {
+            const seed = 100 +
+                Object.keys(classes).indexOf(classId) * 7 +
+                Object.keys(bosses).indexOf(bossId);
+
+            const name = `${classes[classId]} vs ${bosses[bossId]}`;
+            const cell = $(`${classId}-${bossId}`);
+
+            $("current").textContent = name + " | Seed " + seed;
+            cell.textContent = "Running";
+            cell.className = "running";
+
+            try {
+                const state = await testMatchup(classId, bossId, seed);
+                passed++;
+                cell.textContent = "PASS";
+                cell.className = "pass";
+
+                results.push({
+                    classId, bossId, seed,
+                    status: "PASS", state
+                });
+
+                $("results").textContent +=
+                    `PASS ${name}: ${state.combat} combat, ` +
+                    `${state.energy} Energy, ${state.hand} in hand\n`;
+
+            } catch (error) {
+                failed++;
+                cell.textContent = "FAIL";
+                cell.className = "fail";
+
+                results.push({
+                    classId, bossId, seed,
+                    status: "FAIL", error: error.message
+                });
+
+                $("results").textContent +=
+                    `FAIL ${name}: ${error.message}\n`;
+            }
+
+            $("summary").textContent =
+                `${passed} passed | ${failed} failed | ${total} total`;
+
+            await sleep(500);
+        }
+    }
+
+    $("current").textContent = "Testing complete";
+    $("run").disabled = false;
+}
+
+$("run").onclick = runTests;
+
+$("export").onclick = () => {
+    const blob = new Blob(
+        [JSON.stringify(results, null, 2)],
+        { type: "application/json" }
+    );
+
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "class-integration-results.json";
+    a.click();
+    URL.revokeObjectURL(url);
+};
+
+buildMatrix();
+</script>
+</body>
+</html>

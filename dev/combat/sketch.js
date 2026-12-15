@@ -340,6 +340,17 @@ function isAdventureCombat() {
 }
 
 function getActiveClassId() {
+  // Allow explicit class selection in standalone combat testing.
+  // Never override the class of a saved profile or adventure.
+  if (!selectedProfile && !isAdventureCombat()) {
+    const params = new URLSearchParams(window.location.search);
+    const testClass = params.get("testClass");
+
+    if (["bear", "owl", "bunny", "wolf"].includes(testClass)) {
+      return testClass;
+    }
+  }
+
   if (typeof getSelectedClassId === "function") {
     return getSelectedClassId();
   }
