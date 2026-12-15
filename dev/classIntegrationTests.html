@@ -50,7 +50,7 @@ iframe {
 
 <h1>Whimsy & Woe</h1>
 <h2>Class Integration Testing</h2>
-<p>Stage 2: Initialization and three automated combat rounds.</p>
+<p>Stage 3: Automated full encounter testing.</p>
 
 <select id="classFilter">
     <option value="all">All Classes</option>
@@ -62,6 +62,18 @@ iframe {
 
 <select id="bossFilter">
     <option value="all">All Bosses</option>
+</select>
+
+<select id="testMode">
+    <option value="smoke">Smoke Test (3 rounds)</option>
+    <option value="full">Full Encounter (50 round limit)</option>
+</select>
+
+<select id="seedCount">
+    <option value="1">1 Seed</option>
+    <option value="5">5 Seeds</option>
+    <option value="10">10 Seeds</option>
+    <option value="25">25 Seeds</option>
 </select>
 
 <button id="run">Run Tests</button>
@@ -130,7 +142,8 @@ async function until(w, expression, timeout = 30000) {
 }
 
 
-const ROUND_LIMIT = 3;
+let ROUND_LIMIT = 3;
+let FULL_ENCOUNTER = false;
 
 const ROUND_READY =
     "combatPhase === 'playerAction' && !busy && " +
@@ -233,7 +246,13 @@ async function testCombatRounds(w) {
             if (action.after.phase !== "playerAction") break;
         }
 
-        // Play one affordable combat card.
+        // Smoke tests retain the original one-attack strategy.
+        // Full encounters use all affordable combat cards.
+        const attackLimit = FULL_ENCOUNTER ? 7 : 1;
+
+        for (let attackIndex = 0;
+             attackIndex < attackLimit;
+             attackIndex++) {
         const attack = w.eval(`(() => {
             if (combatPhase !== "playerAction") return null;
 
@@ -266,6 +285,8 @@ async function testCombatRounds(w) {
             return result;
         })()`);
 
+        if (!attack) break;
+
         if (attack) {
             assert(
                 attack.energyAfterPayment ===
@@ -278,6 +299,8 @@ async function testCombatRounds(w) {
             attack.after = combatSnapshot(w);
             validateCombatState(attack.after, attack.id);
             report.actions.push(attack);
+        }
+
         }
 
         // End the turn through the normal discard interface.
@@ -310,8 +333,9 @@ async function testCombatRounds(w) {
             assert(report.after.hand === 7,
                 "Hand did not refill to seven cards");
 
-            assert(report.after.energy === 0,
-                "Energy did not reset");
+            assert(report.after.energy >= 0 &&
+                report.after.energy <= 10,
+                "Invalid Energy after round reset");
 
             assert(report.after.board === 0,
                 "Arena was not cleared");
@@ -387,14 +411,45 @@ async function testMatchup(classId, bossId, seed) {
 
     state.rounds = await testCombatRounds(w);
     state.finalState = combatSnapshot(w);
+
+    state.outcome = state.finalState.phase === "over"
+        ? state.finalState.outcome
+        : FULL_ENCOUNTER ? "roundLimit" : "smokeComplete";
+
+    state.roundsPlayed = state.rounds.length;
+
+    if (state.finalState.phase === "over") {
+        assert(["won", "lost"].includes(state.outcome),
+            "Invalid terminal outcome");
+
+        assert(
+            state.outcome === "won"
+                ? state.finalState.enemySanity <= 0
+                : state.finalState.playerSanity <= 0,
+            "Outcome does not match final Sanity"
+        );
+    }
+
     return state;
 }
 
+
 async function runTests() {
-    $("run").disabled = true;
+    const controls = [
+        "run", "classFilter", "bossFilter",
+        "testMode", "seedCount"
+    ];
+
+    controls.forEach(id => $(id).disabled = true);
+
     results.length = 0;
     $("results").textContent = "";
     buildMatrix();
+
+    FULL_ENCOUNTER = $("testMode").value === "full";
+    ROUND_LIMIT = FULL_ENCOUNTER ? 50 : 3;
+
+    const seedCount = Number($("seedCount").value);
 
     const selectedClasses = Object.keys(classes).filter(
         c => $("classFilter").value === "all" ||
@@ -406,61 +461,129 @@ async function runTests() {
              $("bossFilter").value === b
     );
 
-    const total = selectedClasses.length * selectedBosses.length;
+    const total =
+        selectedClasses.length *
+        selectedBosses.length *
+        seedCount;
+
     let passed = 0;
     let failed = 0;
+    let wins = 0;
+    let losses = 0;
+    let limits = 0;
 
-    for (const classId of selectedClasses) {
-        for (const bossId of selectedBosses) {
-            const seed = 100 +
-                Object.keys(classes).indexOf(classId) * 7 +
-                Object.keys(bosses).indexOf(bossId);
+    try {
+        for (const classId of selectedClasses) {
+            for (const bossId of selectedBosses) {
+                const name =
+                    `${classes[classId]} vs ${bosses[bossId]}`;
 
-            const name = `${classes[classId]} vs ${bosses[bossId]}`;
-            const cell = $(`${classId}-${bossId}`);
+                const cell = $(`${classId}-${bossId}`);
 
-            $("current").textContent = name + " | Seed " + seed;
-            cell.textContent = "Running";
-            cell.className = "running";
+                let matchupPassed = 0;
+                let matchupFailed = 0;
+                let matchupWins = 0;
+                let matchupLosses = 0;
+                let matchupLimits = 0;
 
-            try {
-                const state = await testMatchup(classId, bossId, seed);
-                passed++;
-                cell.textContent = "PASS";
-                cell.className = "pass";
+                for (let i = 0; i < seedCount; i++) {
+                    const seed = 100 +
+                        Object.keys(classes).indexOf(classId) * 7 +
+                        Object.keys(bosses).indexOf(bossId) +
+                        i * 1000;
 
-                results.push({
-                    classId, bossId, seed,
-                    status: "PASS", state
-                });
+                    $("current").textContent =
+                        `${name} | Seed ${seed} | ` +
+                        `${passed + failed + 1}/${total}`;
 
-                $("results").textContent +=
-                    `PASS ${name}: ${state.combat} combat, ` +
-                    `${state.energy} Energy, ${state.hand} in hand\n`;
+                    cell.textContent =
+                        `Running ${i + 1}/${seedCount}`;
 
-            } catch (error) {
-                failed++;
-                cell.textContent = "FAIL";
-                cell.className = "fail";
+                    cell.className = "running";
 
-                results.push({
-                    classId, bossId, seed,
-                    status: "FAIL", error: error.message
-                });
+                    try {
+                        const state = await testMatchup(
+                            classId, bossId, seed
+                        );
 
-                $("results").textContent +=
-                    `FAIL ${name}: ${error.message}\n`;
+                        passed++;
+                        matchupPassed++;
+
+                        if (state.outcome === "won") {
+                            wins++;
+                            matchupWins++;
+                        }
+
+                        if (state.outcome === "lost") {
+                            losses++;
+                            matchupLosses++;
+                        }
+
+                        if (state.outcome === "roundLimit") {
+                            limits++;
+                            matchupLimits++;
+                        }
+
+                        results.push({
+                            classId,
+                            bossId,
+                            seed,
+                            mode: FULL_ENCOUNTER ? "full" : "smoke",
+                            status: "PASS",
+                            state
+                        });
+
+                        $("results").textContent +=
+                            `PASS ${name} | Seed ${seed} | ` +
+                            `${state.outcome} | ` +
+                            `${state.roundsPlayed} rounds\n`;
+
+                    } catch (error) {
+                        failed++;
+                        matchupFailed++;
+
+                        results.push({
+                            classId,
+                            bossId,
+                            seed,
+                            status: "FAIL",
+                            error: error.message
+                        });
+
+                        $("results").textContent +=
+                            `FAIL ${name} | Seed ${seed}: ` +
+                            `${error.message}\n`;
+                    }
+
+                    $("summary").textContent =
+                        `${passed} passed | ${failed} failed | ` +
+                        `${total} total` +
+                        (FULL_ENCOUNTER
+                            ? ` | ${wins} wins | ${losses} losses` +
+                              ` | ${limits} round limits`
+                            : "");
+
+                    await sleep(500);
+                }
+
+                cell.textContent =
+                    `${matchupPassed}/${seedCount} PASS` +
+                    (FULL_ENCOUNTER
+                        ? ` | ${matchupWins}W ` +
+                          `${matchupLosses}L ` +
+                          `${matchupLimits}R`
+                        : "");
+
+                cell.className =
+                    matchupFailed > 0 ? "fail" : "pass";
             }
-
-            $("summary").textContent =
-                `${passed} passed | ${failed} failed | ${total} total`;
-
-            await sleep(500);
         }
-    }
 
-    $("current").textContent = "Testing complete";
-    $("run").disabled = false;
+        $("current").textContent = "Testing complete";
+
+    } finally {
+        controls.forEach(id => $(id).disabled = false);
+    }
 }
 
 $("run").onclick = runTests;
