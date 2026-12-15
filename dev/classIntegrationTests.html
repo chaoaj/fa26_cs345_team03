@@ -322,6 +322,256 @@ async function testCombatRounds(w) {
                         .sort((a, b) => score(b) - score(a))[0];
                 }
 
+
+                if (${FULL_ENCOUNTER} &&
+                    ["bear", "owl", "bunny"].includes(activeClassId)) {
+
+                    const missing = player.maxSanity - player.sanity;
+                    const armor = player.armor ?? 0;
+                    const bleed = enemy.bleed ?? 0;
+                    const poison = enemy.poison ?? 0;
+                    const insight = player.insight ?? 0;
+                    const combo = player.combo ?? 0;
+
+                    function hasFollowUp(c, ids) {
+                        return playable.some(other =>
+                            other !== c &&
+                            ids.includes(other.data.id) &&
+                            getCardCost(other) + getCardCost(c)
+                                <= player.energy
+                        );
+                    }
+
+                    function bearScore(c) {
+                        const id = c.data.id;
+
+                        const attacks = [
+                            "swipe", "bite", "claw", "bearHug",
+                            "charge", "maul", "lacerate",
+                            "crushingClaws"
+                        ];
+
+                        switch (id) {
+                            case "thickHide":
+                                return armor < 15 ? 110 :
+                                       armor < 30 ? 75 : 35;
+
+                            case "honeyFeast":
+                                if (player.withering) return -100;
+                                return missing >= 8 ? 105 : -100;
+
+                            case "roar":
+                                return (enemy.nextAttackMultiplier ?? 1)
+                                    > 0.5 && armor < 20 ? 65 : -100;
+
+                            case "claw":
+                                return 95;
+
+                            case "lacerate":
+                                return 115;
+
+                            case "charge":
+                                return hasFollowUp(c, attacks)
+                                    ? 100 : 65;
+
+                            case "maul":
+                                return bleed > 0 ? 90 : 55;
+
+                            case "bearHug":
+                                return armor < 15 ? 85 : 60;
+
+                            case "bite":
+                                return 50;
+
+                            case "swipe":
+                                return 40;
+
+                            case "primalFury":
+                                return (player.furyAttacks ?? 0) === 0 &&
+                                    hasFollowUp(c, attacks) ? 125 : -100;
+
+                            case "winterSlumber":
+                                if (playable.length > 1) return -100;
+                                return missing >= 15 || armor < 15
+                                    ? 80 : -100;
+
+                            case "unbreakable":
+                                return armor < 30 ? 130 : 70;
+
+                            case "counterClaw":
+                                return player.counterReady ? 40 : 100;
+
+                            case "crushingClaws":
+                                return 85 + bleed * 5;
+
+                            default:
+                                return 0;
+                        }
+                    }
+
+                    function owlScore(c) {
+                        const id = c.data.id;
+                        const cost = getCardCost(c);
+
+                        const heavy = [
+                            "featherVolley", "sharpenedPlumage",
+                            "silentPursuit", "featherBarrage",
+                            "descendingStrike", "calculatedAssault",
+                            "fatalDescent", "midnightHunt"
+                        ];
+
+                        const follow = hasFollowUp(c, heavy);
+
+                        switch (id) {
+                            case "patientHunter":
+                                return insight <= 100
+                                    ? (follow ? 140 : 90) : 35;
+
+                            case "wingGust":
+                                return follow ? 125 : 65;
+
+                            case "piercingQuill":
+                                return (enemy.armor ?? 0) > 0
+                                    ? 130 : 30;
+
+                            case "predatoryVision":
+                                return enemy.sanity >
+                                    enemy.maxSanity * 0.75 ? 135 : 80;
+
+                            case "heightenedSenses":
+                                return player.sanity <
+                                    player.maxSanity / 2 ? 140 : 90;
+
+                            case "perfectForesight":
+                                return !player.preserveInsight
+                                    ? 145 : -100;
+                        }
+
+                        const damage = {
+                            razorFeathers: 30,
+                            featherVolley: 50,
+                            sharpenedPlumage: 40,
+                            silentPursuit: enemy.sanity <
+                                enemy.maxSanity / 2 ? 55 : 40,
+                            featherBarrage: 65,
+                            descendingStrike: 55,
+                            calculatedAssault: insight === 100 ? 65 : 45,
+                            fatalDescent: insight > 100 ? 85 : 65,
+                            midnightHunt: 65
+                        };
+
+                        const printedCost = c.data.energyCost ?? cost;
+                        const eligible = printedCost >= 4 ||
+                            (printedCost === 3 && insight <= 100);
+
+                        const expectedDamage = (damage[id] ?? 0) *
+                            (eligible ? 1 + insight / 100 : 1);
+
+                        let score = expectedDamage /
+                            Math.max(1, cost) * 3;
+
+                        if (id === "descendingStrike") score += 25;
+                        if (id === "sharpenedPlumage") score += 15;
+
+                        if (id === "midnightHunt" &&
+                            !player.withering) {
+                            score += Math.min(25, missing) * 2;
+                        }
+
+                        if (expectedDamage >= enemy.sanity +
+                            (enemy.armor ?? 0)) score += 200;
+
+                        return score;
+                    }
+
+                    function bunnyScore(c) {
+                        const id = c.data.id;
+                        const cost = getCardCost(c);
+
+                        const overcharge =
+                            c.data.overcharge && cost === 0;
+
+                        if (overcharge && playable.some(other =>
+                            other !== c &&
+                            !(other.data.overcharge &&
+                              getCardCost(other) === 0)
+                        )) {
+                            return -10;
+                        }
+
+                        const refresh = !enemy.poisonAddedThisRound
+                            ? Math.min(100, poison * 3) : 0;
+
+                        switch (id) {
+                            case "venomStrike":
+                                return 85 + refresh;
+
+                            case "infectiousWound":
+                                return 90 + combo * 5 + refresh;
+
+                            case "venomousAmbush":
+                                return 100 + refresh;
+
+                            case "toxicScratch":
+                                return 55 + refresh +
+                                    (overcharge ? player.energy * 5 : 0);
+
+                            case "deepCut":
+                                return 75 + refresh;
+
+                            case "rapidReflexes":
+                                return 65 + refresh;
+
+                            case "virulentStrike":
+                                return 75 + poison * 2 +
+                                    (poison >= 4 ? refresh : 0);
+
+                            case "toxicSlash":
+                                return 55 + poison;
+
+                            case "doubleKick":
+                                return 65;
+
+                            case "bladeDance":
+                                return 75;
+
+                            case "quickStrike":
+                                return 45 +
+                                    (overcharge ? player.energy * 10 : 0);
+
+                            case "bloodRemedy":
+                                return 55 + (
+                                    player.withering ? 0 :
+                                    Math.min(missing, 20, poison / 4) * 3
+                                );
+
+                            case "relentlessAssault":
+                                return 80 + combo * 5 +
+                                    (overcharge ? player.energy * 15 : 0);
+
+                            case "toxicOverload":
+                                return 90 + poison * 2 +
+                                    (overcharge ? player.energy * 8 : 0) +
+                                    refresh;
+
+                            case "venomExecution":
+                                return 110 + poison * 2 + refresh;
+
+                            default:
+                                return 0;
+                        }
+                    }
+
+                    const score =
+                        activeClassId === "bear" ? bearScore :
+                        activeClassId === "owl" ? owlScore :
+                        bunnyScore;
+
+                    card = playable
+                        .filter(c => score(c) >= 0)
+                        .sort((a, b) => score(b) - score(a))[0];
+                }
+
             if (!card) return null;
 
             const result = {
