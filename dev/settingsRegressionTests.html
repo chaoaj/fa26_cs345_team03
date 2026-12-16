@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Adventure Settings Regression Tests</title>
+  <style>
+    body { font-family: monospace; background: #150d1f; color: #eadbf0; }
+    .pass { color: #a9e3b4; }
+    .fail { color: #ff8a8a; font-weight: bold; }
+  </style>
+</head>
+<body>
+  <h1 id="summary">Adventure Settings Regression Tests</h1>
+  <pre id="results"></pre>
+  <script>
+    // Issue #50: Restart Path and End Adventure in the in-adventure settings.
+    // These run the real settings, pathing and combat-settings code with the
+    // p5 drawing calls replaced by recorders, so they work in any browser.
+    var gameState = "mainMenu";
+    var mouseX = 0, mouseY = 0, keyCode = 0;
+    var width = 1000, height = 650, deltaTime = 16;
+    var CORNER = "corner", CENTER = "center", LEFT = "left", RIGHT = "right";
+    var RGB = "rgb", ESCAPE = 27, ARROW = "arrow";
+    var drawingContext = {};
+    var drawnText = [];
+    function text(value) { drawnText.push(String(value)); }
+    [
+      "push", "pop", "rectMode", "ellipseMode", "colorMode", "textFont", "noStroke",
+      "fill", "rect", "stroke", "strokeWeight", "textAlign", "textSize", "line",
+      "circle", "cursor", "image", "imageMode", "noFill", "translate", "rotate"
+    ].forEach(name => { window[name] = () => {}; });
+    function color(value) { return value; }
+    function lerpColor(a) { return a; }
+    function get() { return "battle snapshot"; }
+
+    // Audio and settings managers record what the settings screen changes.
+    const audio = { music:0.35, effects:0.5, musicMuted:false, effectsMuted:false, restored:0 };
+    var MusicManager = {
+      getVolume:() => audio.music, setVolume:v => { audio.music = v; },
+      isMuted:() => audio.musicMuted, setMuted:m => { audio.musicMuted = m; }
+    };
+    var SoundManager = {
+      getVolume:() => audio.effects, setVolume:v => { audio.effects = v; },
+      isMuted:() => audio.effectsMuted, setMuted:m => { audio.effectsMuted = m; }
+    };
+    var SettingsManager = {
+      getBrightness:() => 100, setBrightness:() => {},
+      restoreDefaults:() => { audio.restored++; }
+    };
+    var SoundEffects = { button() {} };
+    const alerts = [];
+    window.alert = message => alerts.push(message);
+
+    // Combat page globals read by CombatSettings.
+    var pathBossNodeId = null, pathCombatNodeId = null, pathRunId = null, pathEncounterId = null;
+    var busy = false, combatPhase = "playerAction", cardsToDeal = 0, effects = [];
+    var draggedCard = null, aimingCard = null;
+    let player = null;
+    let pathAdventureEffects = [];
+  </script>
+  <script src="profiles.js"></script>
+  <script src="pathing.js"></script>
+  <script src="combat/adventureModifiers.js"></script>
+  <script src="classes/minions/minionCatalog.js"></script>
+  <script src="settingsScreen.js"></script>
+  <script src="combat/combatSettings.js"></script>
+  <script>
+    const savedProfilesBackup = localStorage.getItem(PROFILE_STORAGE_KEY);
+    const originalUrl = window.location.href;
+    const results = [];
+    let failures = 0;
+    const navigations = [];
+    pathNavigate = url => navigations.push(url);
+    window.validateFullDeck = () => ({ valid:true });
+
+    // Records the options every SettingsScreen.open receives.
+    const opened = [];
+    const realOpen = SettingsScreen.open;
+    SettingsScreen.open = options => { opened.push(options); return realOpen(options); };
+
+    function assert(condition, message) {
+      if (!condition) throw new Error(message);
+    }
+
+    function test(name, body) {
+      try {
+        body();
+        results.push(["PASS", name]);
+      } catch (error) {
+        failures++;
+        results.push(["FAIL", name + " -> " + error.message]);
+      } finally {
+        SettingsScreen.close();
+        pathCloseConfirmation();
+      }
+    }
+
+    function click(x, y) { mouseX = x; mouseY = y; }
+
+    // Screen positions of the settings controls (settingsScreen.js).
+    const AT = {
+      pathSettings:[917, 41], restart:[390, 510], end:[610, 510], resume:[500, 566],
+      cancel:[390, 414], confirm:[610, 414], restore:[500, 458], musicToggle:[500, 242],
+      musicSlider:[500, 205], combatGear:[975, 20]
+    };
+    function settingsClick(spot) { click(...AT[spot]); return SettingsScreen.mousePressed(); }
+
+    function drawnLabels() {
+      drawnText = [];
+      SettingsScreen.draw();
+      return drawnText;
+    }
+
+    function makeDeck(classId = "bear", id = "test-deck") {
+      return {
+        id, classId, name:"Test Deck",
+        cards:Array.from({length:40}, (_, index) => index < 20 ? "combat" + index : "energy")
+      };
+    }
+
+    function makeProfile(id = "settings-profile") {
+      const profile = {
+        id,
+        name:"Settings",
+        selectedClassId:"bear",
+        achievements:["bear_steady_energy"],
+        achievementProgress:{ bear:{ armorGenerated:120 } },
+        unlockedCards:["thickHide"],
+        savedDecks:[makeDeck("bear", id + "-deck")],
+        paths:{},
+        progression:{ unlockedTerritories:["corruptedBear","corruptedOwl"], defeatedBosses:["corruptedBear"],
+                      territoryCompletions:1, storyCompleted:false }
+      };
+      normalizeProfileProgression(profile);
+      return profile;
+    }
+
+    // Everything in a profile except the temporary adventure state.
+    function permanent(profile) {
+      const { paths, ...rest } = profile;
+      return JSON.stringify(rest);
+    }
+
+    function startRun() {
+      const profile = makeProfile();
+      profiles = [profile];
+      selectedProfile = profile;
+      pathClearTemporaryRun();
+      assert(pathStartNewRun("bear", "corruptedBear", makeDeck()), "run should start");
+      navigations.length = 0;
+      opened.length = 0;
+      alerts.length = 0;
+      return profile;
+    }
+
+    // Enters the first combat node and mirrors the combat page's URL globals.
+    function enterCombat() {
+      assert(pathSelectNode("forest-guard"), "combat node should launch");
+      const params = new URL(navigations.at(-1), "http://x/").searchParams;
+      pathRunId = params.get("runId");
+      pathEncounterId = params.get("encounterId");
+      pathCombatNodeId = params.get("pathNode");
+      pathBossNodeId = null;
+      return params;
+    }
+
+    function resetCombatGlobals() {
+      pathBossNodeId = pathCombatNodeId = pathRunId = pathEncounterId = null;
+      busy = false; combatPhase = "playerAction"; cardsToDeal = 0; effects = [];
+      draggedCard = aimingCard = null;
+    }
+
+    // Opens settings from the combat gear once the battle can pause.
+    function openCombatSettings() {
+      click(...AT.combatGear);
+      CombatSettings.mousePressed();
+      CombatSettings.update();
+      return opened.at(-1);
+    }
+
+    try {
+      // ---------------------------------------------------------------
+      // Buttons appear only during an active adventure
+      // ---------------------------------------------------------------
+      test("Both buttons appear in settings on every active adventure screen", () => {
+        startRun();
+        for (const state of ["pathMap", "pathEncounter", "pathEventResult", "pathEncounterVictory"]) {
+          gameState = state;
+          assert(pathSettingsAvailable(), state + ": settings button available");
+          click(...AT.pathSettings);
+          pathMousePressed();
+          assert(SettingsScreen.isOpen(), state + ": settings opened");
+          const options = opened.at(-1);
+          assert(typeof options?.restart === "function" && typeof options?.end === "function",
+                 state + ": restart and end actions provided");
+          const labels = drawnLabels();
+          assert(labels.includes("Restart Path") && labels.includes("End Adventure"),
+                 state + ": both buttons drawn");
+          assert(labels.includes("Resume Adventure"), state + ": resume drawn");
+          SettingsScreen.close();
+        }
+      });
+
+      test("Neither button appears outside an active adventure", () => {
+        const profile = makeProfile();
+        profiles = [profile];
+        selectedProfile = profile;
+        pathClearTemporaryRun();
+        for (const state of ["mainMenu", "pathSelection", "pathMap", "pathVictory", "pathDefeat"]) {
+          gameState = state;
+          assert(!pathSettingsAvailable(), state + " without a run: no adventure settings");
+          assert(!pathOpenSettings(), state + ": settings not opened with adventure actions");
+        }
+
+        // The main menu's plain settings screen has no adventure buttons.
+        SettingsScreen.open();
+        const labels = drawnLabels();
+        assert(!labels.includes("Restart Path") && !labels.includes("End Adventure"),
+               "main menu settings has no adventure buttons");
+        assert(labels.includes("Back"), "main menu settings has Back");
+      });
+
+      test("Finished or ended runs do not offer the buttons", () => {
+        startRun();
+        gameState = "pathMap";
+        pathRun.status = "won";
+        assert(!pathSettingsAvailable(), "won run: none");
+        pathRun.status = "lost";
+        assert(!pathSettingsAvailable(), "lost run: none");
+        for (const state of ["pathVictory", "pathDefeat"]) {
+          pathRun.status = "active";
+          gameState = state;
+          assert(!pathSettingsAvailable(), state + ": none");
+        }
+      });
+
+      test("Combat settings offer both buttons only for the active adventure fight", () => {
+        startRun();
+        resetCombatGlobals();
+        assert(openCombatSettings() === undefined && SettingsScreen.isOpen(),
+               "standalone battle opens plain settings");
+        assert(!drawnLabels().includes("Restart Path"), "standalone battle: no Restart Path");
+        SettingsScreen.close();
+
+        enterCombat();
+        const options = openCombatSettings();
+        assert(typeof options?.restart === "function" && typeof options?.end === "function",
+               "adventure fight: restart and end actions provided");
+        const labels = drawnLabels();
+        assert(labels.includes("Restart Path") && labels.includes("End Adventure"),
+               "adventure fight: both buttons drawn");
+        SettingsScreen.close();
+
+        // A stale or forged hand-off never gets adventure actions.
+        pathRunId = "someone-elses-run";
+        assert(openCombatSettings() === undefined && SettingsScreen.isOpen(), "mismatched run: plain settings");
+        SettingsScreen.close();
+        resetCombatGlobals();
+      });
+
+      // ---------------------------------------------------------------
+      // Restart Path and End Adventure
+      // ---------------------------------------------------------------
+      test("Restart Path starts the same class, territory and deck fresh", () => {
+        const profile = startRun();
+        const before = JSON.parse(JSON.stringify(pathRun));
+        pathRun.effects.push({ id:"old", resolutionId:"x", attribute:"outgoingDamage", percentage:50 });
+        pathRun.completedNodeIds.push("forest-guard");
+        pathRun.currentNodeId = "forest-guard";
+        gameState = "pathMap";
+
+        pathOpenSettings();
+        settingsClick("restart");
+        assert(SettingsScreen.isOpen(), "confirmation shown inside settings");
+        assert(drawnLabels().includes("Restart Path?"), "restart confirmation drawn");
+        settingsClick("confirm");
+
+        assert(!SettingsScreen.isOpen(), "settings closed after restart");
+        assert(gameState === "pathMap", "back on the path map");
+        assert(pathRun && pathRun.status === "active", "new run active");
+        assert(pathRun.runId !== before.runId, "new run id");
+        assert(pathRun.classId === before.classId && pathRun.territoryId === before.territoryId,
+               "same class and territory");
+        assert(JSON.stringify(pathRun.deckSnapshot) === JSON.stringify(before.deckSnapshot), "same deck");
+        assert(pathRun.effects.length === 0, "old modifiers removed");
+        assert(pathRun.currentNodeId === "start" && pathRun.completedNodeIds.join() === "start",
+               "back at the start of the path");
+        assert(profile.paths.activeAdventure?.runId === pathRun.runId, "new run saved");
+      });
+
+      test("End Adventure terminates the run and returns to the main menu", () => {
+        const profile = startRun();
+        gameState = "pathEncounter";
+        pathOpenSettings();
+        settingsClick("end");
+        assert(drawnLabels().includes("End Adventure?"), "end confirmation drawn");
+        settingsClick("confirm");
+
+        assert(!SettingsScreen.isOpen(), "settings closed");
+        assert(gameState === "mainMenu", "main menu shown");
+        assert(pathRun === null, "run cleared");
+        assert(!profile.paths.activeAdventure && !profile.paths.pendingAdventure, "saved run cleared");
+        assert(!pathSettingsAvailable(), "buttons gone after ending");
+        const stored = JSON.parse(localStorage.getItem(PROFILE_STORAGE_KEY)).find(p => p.id === profile.id);
+        assert(!stored.paths.activeAdventure && !stored.paths.pendingAdventure, "storage cleared");
+      });
+
+      test("Cancel and Escape on either confirmation keep everything", () => {
+        startRun();
+        gameState = "pathMap";
+        const run = JSON.stringify(pathRun);
+        for (const action of ["restart", "end"]) {
+          pathOpenSettings();
+          settingsClick(action);
+          settingsClick("cancel");
+          assert(SettingsScreen.isOpen(), action + ": cancel returns to settings");
+          assert(!drawnLabels().some(label => label.endsWith("?")), action + ": confirmation closed");
+
+          settingsClick(action);
+          SettingsScreen.escape();
+          assert(SettingsScreen.isOpen(), action + ": Escape only closes the confirmation");
+          SettingsScreen.escape();
+          assert(!SettingsScreen.isOpen(), action + ": second Escape closes settings");
+          assert(JSON.stringify(pathRun) === run && gameState === "pathMap", action + ": run untouched");
+        }
+
+        pathOpenSettings();
+        settingsClick("resume");
+        assert(!SettingsScreen.isOpen() && JSON.stringify(pathRun) === run, "Resume keeps the run");
+      });
+
+      test("Restart and End from a fight are carried out on return to the game", () => {
+        for (const action of ["restart", "end"]) {
+          const profile = startRun();
+          const firstRun = pathRun.runId;
+          const params = enterCombat();
+          const back = new URLSearchParams({
+            profile:profile.id, runId:params.get("runId"), encounterId:params.get("encounterId"),
+            pathNode:params.get("pathNode"), adventureAction:action
+          });
+          // The fight page left; only the saved profile survives.
+          pathRun = null;
+          history.replaceState(null, "", "?" + back);
+          assert(pathHandleSettingsReturn(), action + ": handled");
+          assert(!new URLSearchParams(location.search).has("adventureAction"), action + ": URL cleaned");
+          if (action === "restart") {
+            assert(gameState === "pathMap" && pathRun?.status === "active", "restart: on a new path");
+            assert(pathRun.runId !== firstRun && pathRun.effects.length === 0, "restart: fresh run");
+            assert(!profile.paths.pendingAdventure, "restart: old fight hand-off cleared");
+          } else {
+            assert(gameState === "mainMenu" && pathRun === null, "end: main menu, no run");
+            assert(!profile.paths.activeAdventure && !profile.paths.pendingAdventure, "end: saved run cleared");
+          }
+          resetCombatGlobals();
+        }
+        history.replaceState(null, "", originalUrl);
+      });
+
+      test("A forged return from a fight does not end or restart the run", () => {
+        const profile = startRun();
+        const params = enterCombat();
+        const pending = JSON.stringify(profile.paths.pendingAdventure);
+        history.replaceState(null, "", "?" + new URLSearchParams({
+          profile:profile.id, runId:"forged", encounterId:params.get("encounterId"),
+          pathNode:params.get("pathNode"), adventureAction:"end"
+        }));
+        assert(!pathHandleSettingsReturn(), "rejected");
+        assert(alerts.length === 1, "player told");
+        assert(JSON.stringify(profile.paths.pendingAdventure) === pending, "run kept");
+        history.replaceState(null, "", originalUrl);
+        resetCombatGlobals();
+      });
+
+      // ---------------------------------------------------------------
+      // Permanent progress, audio and navigation
+      // ---------------------------------------------------------------
+      test("Achievements, unlocks, saved decks and progression survive both actions", () => {
+        for (const action of ["restart", "end"]) {
+          const profile = startRun();
+          const kept = permanent(profile);
+          gameState = "pathMap";
+          pathOpenSettings();
+          settingsClick(action);
+          settingsClick("confirm");
+          assert(permanent(profile) === kept, action + ": permanent profile data unchanged");
+          const stored = JSON.parse(localStorage.getItem(PROFILE_STORAGE_KEY)).find(p => p.id === profile.id);
+          assert(permanent(stored) === kept, action + ": stored profile data unchanged");
+        }
+      });
+
+      test("Audio settings work in the adventure settings and are not reset by the actions", () => {
+        startRun();
+        gameState = "pathMap";
+        Object.assign(audio, { music:0.35, effects:0.5, musicMuted:false, effectsMuted:false, restored:0 });
+        pathOpenSettings();
+        settingsClick("musicToggle");
+        assert(audio.musicMuted, "music mute toggles");
+        settingsClick("musicToggle");
+        assert(!audio.musicMuted, "music unmutes");
+        settingsClick("musicSlider");
+        assert(Math.abs(audio.music - 0.5) < 0.01, "music volume slider sets 50%");
+        settingsClick("restore");
+        assert(audio.restored === 1, "Restore Defaults still works");
+
+        settingsClick("restart");
+        settingsClick("confirm");
+        pathOpenSettings();
+        settingsClick("end");
+        settingsClick("confirm");
+        assert(audio.restored === 1 && Math.abs(audio.music - 0.5) < 0.01, "restart/end leave audio alone");
+      });
+
+      test("Settings never open unexpectedly while navigating the path", () => {
+        startRun();
+        gameState = "pathMap";
+        click(80, 41);                       // MAIN MENU button
+        pathMousePressed();
+        assert(!SettingsScreen.isOpen(), "leaving to the main menu does not open settings");
+        assert(gameState === "mainMenu" && pathRun, "run kept for later");
+
+        pathOpen();
+        assert(gameState === "pathMap" && !SettingsScreen.isOpen(), "resuming the run does not open settings");
+        click(300, 270);                     // a map node
+        pathMousePressed();
+        assert(!SettingsScreen.isOpen(), "choosing a node does not open settings");
+
+        // The Restart/End confirmation modal blocks settings.
+        startRun();
+        gameState = "pathMap";
+        requestAbandon();
+        assert(!pathSettingsAvailable() && !pathOpenSettings(), "no settings over the confirmation");
+        cancelAdventureConfirmation();
+
+        // Confirming an action closes settings and the click goes no further.
+        pathOpenSettings();
+        settingsClick("end");
+        settingsClick("confirm");
+        assert(!SettingsScreen.isOpen() && gameState === "mainMenu", "settings closed after End");
+      });
+
+      test("Combat settings wait for a safe pause and Escape behaves", () => {
+        startRun();
+        enterCombat();
+        opened.length = 0;
+
+        busy = true;
+        click(...AT.combatGear);
+        assert(CombatSettings.mousePressed(), "gear click consumed");
+        CombatSettings.update();
+        assert(!SettingsScreen.isOpen(), "does not open mid-action");
+        click(500, 400);
+        assert(CombatSettings.mousePressed(), "card actions blocked while waiting to pause");
+        busy = false;
+        combatPhase = "enemyAction";
+        CombatSettings.update();
+        assert(!SettingsScreen.isOpen(), "does not open during the enemy turn");
+        combatPhase = "playerAction";
+        CombatSettings.update();
+        assert(SettingsScreen.isOpen(), "opens at the next safe pause");
+
+        keyCode = ESCAPE;
+        CombatSettings.keyPressed();
+        assert(!SettingsScreen.isOpen(), "Escape closes settings");
+        CombatSettings.update();
+        assert(!SettingsScreen.isOpen(), "does not reopen by itself");
+
+        CombatSettings.keyPressed();          // Escape requests settings
+        CombatSettings.keyPressed();          // and Escape again cancels the request
+        CombatSettings.update();
+        assert(!SettingsScreen.isOpen(), "cancelled request never opens");
+        keyCode = 0;
+        resetCombatGlobals();
+      });
+    } catch (error) {
+      failures++;
+      results.push(["FAIL", "test harness -> " + error.message]);
+    } finally {
+      SettingsScreen.close();
+      pathRun = null;
+      gameState = "mainMenu";
+      history.replaceState(null, "", originalUrl);
+      if (savedProfilesBackup === null) localStorage.removeItem(PROFILE_STORAGE_KEY);
+      else localStorage.setItem(PROFILE_STORAGE_KEY, savedProfilesBackup);
+    }
+
+    document.getElementById("results").innerHTML = results.map(([status, name]) =>
+      `<span class="${status === "PASS" ? "pass" : "fail"}">${status}  ${name}</span>`
+    ).join("\n");
+    document.getElementById("summary").textContent = failures === 0
+      ? `PASS: ${results.length} settings regression tests`
+      : `FAIL: ${failures} of ${results.length} settings regression tests failed`;
+    document.body.dataset.done = "true";
+  </script>
+</body>
+</html>

@@ -41,7 +41,24 @@ function gainBearArmor(player, amount) {
       bearAdventureEffects(player)
     );
   }
-  player.armor = (player.armor ?? 0) + amount;
+  // Boss debuffs (Ravaging Charge, Feral Resonance) weaken the next
+  // Armor-generating effect once, then expire.
+  if (amount > 0 && Number.isFinite(player.nextArmorMultiplier) &&
+      player.nextArmorMultiplier !== 1) {
+    amount = Math.floor(amount * player.nextArmorMultiplier);
+    player.nextArmorMultiplier = 1;
+  }
+  const armorBefore = player.armor ?? 0;
+
+  player.armor = armorBefore + amount;
+
+  if (typeof emitAchievementEvent === "function") {
+    emitAchievementEvent("armorGenerated", {
+      actor: player,
+      amount: Math.max(0, player.armor - armorBefore),
+      total: player.armor
+    });
+  }
 }
 
 function healBear(player, amount) {

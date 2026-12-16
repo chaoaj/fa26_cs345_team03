@@ -30,6 +30,12 @@ const ENEMY_HAND_SIZE = 7;
 const BOSS_AI_NODE_LIMIT = 2500;   // bounded search over energy sequences
 const BOSS_AI_MAX_DISCARDS = 3;
 const BOSS_AI_LETHAL_SCORE = 1e6;
+// Holding back every combat card costs this much per consecutive held turn,
+// so an enemy whose hand is full of low-value cards still acts and cycles
+// its hand instead of stalling for the rest of the fight.
+const BOSS_AI_HOLD_PENALTY = 3;
+// After this many consecutive held turns the enemy also discards (bounded).
+const BOSS_AI_HOLD_DISCARD_TURNS = 2;
 
 // Combat cards that restore Sanity (subject to Greed / self-Withering rules).
 const BOSS_AI_HEALING_CARDS = Object.freeze({
@@ -345,6 +351,9 @@ function bossAIScore(profile, before, after, option, context, hand) {
   score -= option.energyUsed * 0.5;
   score -= option.combatUid ? 0.3 : 0;
 
+  // Never stall: playing no combat card gets worse each turn in a row.
+  if (!option.combatUid) score -= BOSS_AI_HOLD_PENALTY * (1 + Math.max(0, b.heldTurns ?? 0));
+
   // Boss-identity adjustments.
   if (profile.id === "corruptedBear" && option.combatId === "corruptionEruption" &&
       (bp.decay ?? 0) < 6) score -= 4;
@@ -544,13 +553,17 @@ function executeEnemyTurn(ctx) {
       } else {
         bossAIHandler(profile, card)(boss, player);
       }
+      boss.heldTurns = 0;
       emit({ type: "combat", card, definition: bossAICardDefinition(profile, card),
         cost, inherited, lethalPlanned: plan.lethal, bossBefore, playerBefore });
     } else {
       const affordable = bossAIHasAffordableCombat(profile, boss, player, handState.hand);
-      const discards = affordable
-        ? []
-        : chooseEnemyDiscards({ profile, boss, player, hand: handState.hand });
+      boss.heldTurns = (boss.heldTurns ?? 0) + 1;
+      // Nothing affordable, or holding turn after turn: cycle weak cards out
+      // (at most three, never the whole hand) so new cards can be drawn.
+      const discards = !affordable || boss.heldTurns >= BOSS_AI_HOLD_DISCARD_TURNS
+        ? chooseEnemyDiscards({ profile, boss, player, hand: handState.hand })
+        : [];
       for (const uid of discards) enemyHandRemove(handState, uid);
       emit({ type: "skip", discarded: discards.length, reason: affordable
         ? "held its attacks" : "no affordable attack" });

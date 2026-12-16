@@ -289,6 +289,54 @@
       }
     });
 
+    test("Never stalls: a hand of low-value cards is still played or cycled (Spiky Beast regression)", () => {
+      // The exact hand that froze the Spiky Beast: only spike-building cards
+      // and one energy card. It held every turn and never drew again.
+      const id = "corruptedSpikyBeast";
+      const profile = profileOf(id);
+      const hs = handOf(id, [
+        { id:"twistedEnergy", type:"energy" }, { id:"spikeGrowth", type:"combat" },
+        { id:"toxicCarapace", type:"combat" }, { id:"spikeGrowth", type:"combat" },
+        { id:"corruptedCoating", type:"combat" }, { id:"corruptedCoating", type:"combat" },
+        { id:"toxicCarapace", type:"combat" }
+      ]);
+      const boss = makeBoss(id, { spikes:80 });
+      const player = makePlayer({ sanity:80 });
+      const rng = createSeededRandom(5);
+      for (let turn = 0; turn < 3; turn++) {
+        const before = hs.hand.map(c => c.uid).sort().join();
+        boss.energy = 0;
+        executeEnemyTurn({ profile, boss, player, handState:hs, rng, context:{ playerClassId:"bear", playerDamageHistory:[] } });
+        assert(hs.hand.map(c => c.uid).sort().join() !== before, "turn " + turn + ": the hand changed (a card was played or discarded)");
+        enemyHandEndRound(hs, rng);
+      }
+
+      // Every boss, 30 seeded turns against a passive player: never two turns
+      // in a row that neither play a combat card nor discard.
+      for (const bossId of BOSS_IDS) {
+        const p = profileOf(bossId);
+        const b = makeBoss(bossId);
+        const pl = makePlayer({ sanity:5000, maxSanity:5000 });
+        const r = createSeededRandom(bossId.length * 13);
+        const h = createEnemyHandState(p.definition, r);
+        let idle = 0;
+        for (let turn = 0; turn < 30 && b.sanity > 0; turn++) {
+          if (p.definition.combatRules.energyResetsEachTurn) b.energy = 0;
+          if (p.beginTurn) p.beginTurn(b, pl);
+          const actions = executeEnemyTurn({ profile:p, boss:b, player:pl, handState:h, rng:r,
+            context:{ playerClassId:"bear", playerDamageHistory:[] } });
+          const acted = actions.some(a => a.type === "combat" || (a.type === "skip" && a.discarded > 0));
+          idle = acted ? 0 : idle + 1;
+          assert(idle < 2, `${bossId} sat idle two turns in a row (turn ${turn})`);
+          if (p.periodic) p.periodic(b, pl);
+          if (p.endTurn) p.endTurn(b, pl);
+          if (p.beginPlayerTurn) p.beginPlayerTurn(b, pl);
+          enemyHandEndRound(h, r);
+          if (p.endPlayerTurn) p.endPlayerTurn(b, pl);
+        }
+      }
+    });
+
     test("Selection is deterministic for identical inputs", () => {
       for (const id of BOSS_IDS) {
         const hs = createEnemyHandState(profileOf(id).definition, createSeededRandom(21));
