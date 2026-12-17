@@ -643,7 +643,8 @@ function pathResolveCurrentEncounter() {
       pathTerminateRun("Progression could not be saved. The run has ended.");
       return false;
     }
-    pathRun.effects = [];
+    // Effects stay on the completed run: Next Territory carries the buffs
+    // forward (pathStartNextTerritory); every other exit discards them.
     pathRun.status = "completed";
   }
   pathRun.currentNodeId = node.id;
@@ -1143,7 +1144,10 @@ function pathDrawVictory() {
     { text:`You conquered ${route.name}.`, size:21, gap:55 },
     { text:`${route.boss} has fallen. Permanent progression was awarded.`,
       color:"#d6b5e5", gap:50 },
-    { text:"Your journey through this territory is complete.", color:"#ffe0a0", bold:true, size:16 }
+    { text:pathNextTerritoryId() && pathCarriedBuffs().length
+        ? `Your ${pathCarriedBuffs().length === 1 ? "buff carries" : "buffs carry"} into the next territory.`
+        : "Your journey through this territory is complete.",
+      color:"#ffe0a0", bold:true, size:16 }
   ], buttons);
 }
 
@@ -1170,8 +1174,20 @@ function pathNextTerritoryId() {
   return next && next !== pathRun.bossId ? next : null;
 }
 
+// Buffs earned on this run that Next Territory carries forward. Curses stay
+// behind, and a brand-new run (territory selection, restart, defeat or
+// ending the adventure) never receives them.
+function pathCarriedBuffs() {
+  if (!pathRun || pathRun.status !== "completed" || !Array.isArray(pathRun.effects)) return [];
+  return pathRun.effects
+    .filter(effect => effect && PATH_ATTRIBUTES.includes(effect.attribute) &&
+      Number.isFinite(effect.percentage) && effect.percentage > 0)
+    .map(effect => ({ ...effect }));
+}
+
 // After a boss victory, go straight on to the next territory's path with the
-// same class and deck. Falls back to territory selection when none is left.
+// same class and deck, keeping the buffs earned so far. Falls back to
+// territory selection when none is left.
 function pathStartNextTerritory() {
   const next = pathNextTerritoryId();
   if (!next) {
@@ -1182,7 +1198,11 @@ function pathStartNextTerritory() {
   }
   const classId = pathRun.classId;
   const deck = JSON.parse(JSON.stringify(pathRun.deckSnapshot));
-  return pathStartNewRun(classId, next, deck);
+  const buffs = pathCarriedBuffs();
+  if (!pathStartNewRun(classId, next, deck)) return false;
+  pathRun.effects = buffs;
+  pathPersistRun();
+  return true;
 }
 
 // "End Adventure?" / "Restart Adventure?" modal, drawn over the current screen.
