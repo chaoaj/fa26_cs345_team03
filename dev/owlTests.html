@@ -1,0 +1,333 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Owl Mechanics Tests</title>
+  <style>
+    body { font-family: monospace; background: #150d1f; color: #eadbf0; }
+    .pass { color: #a9e3b4; }
+    .fail { color: #ff8a8a; font-weight: bold; }
+    iframe { width: 1000px; height: 650px; border: 0; }
+  </style>
+</head>
+<body>
+  <h1 id="summary">Running Owl mechanics tests...</h1>
+  <h3 id="current"></h3>
+  <pre id="results"></pre>
+  <script>
+    // Issue #53: Owl class-specific checks (Insight rules, Perfect Foresight,
+    // high-cost cards, Insight achievements). These are deterministic
+    // fixtures, not natural playthrough progress. Open this page in a browser.
+    const results = [];
+    let failures = 0;
+    const tests = [];
+    const PROFILE_KEY = "whimsy_woe_profiles_v1";
+
+    function test(name, body) { tests.push([name, body]); }
+    function assert(condition, message) { if (!condition) throw new Error(message); }
+    function eq(actual, expected, message) {
+      if (actual !== expected) throw new Error(`${message}: expected ${expected}, got ${actual}`);
+    }
+    const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+    const run = (w, body) => JSON.parse(w.eval(`JSON.stringify((() => { ${body} })())`));
+
+    function loadCombat(query) {
+      return new Promise((resolve, reject) => {
+        const frame = document.createElement("iframe");
+        frame.src = "combat/combat_testing.html?" + query;
+        frame.onload = () => {
+          const started = Date.now();
+          const wait = () => {
+            let ready = false;
+            try { ready = frame.contentWindow.eval("typeof enemy !== 'undefined' && !!enemy && !!player"); } catch (_) {}
+            if (ready) resolve(frame);
+            else if (Date.now() - started > 8000) reject(new Error("combat page did not start"));
+            else setTimeout(wait, 50);
+          };
+          wait();
+        };
+        document.body.appendChild(frame);
+      });
+    }
+
+    async function until(w, expression, ms = 20000) {
+      const started = Date.now();
+      while (Date.now() - started < ms) {
+        let ok = false;
+        try { ok = w.eval(expression); } catch (_) {}
+        if (ok) return;
+        await sleep(50);
+      }
+      throw new Error("timed out waiting for: " + expression);
+    }
+
+    const READY = "combatPhase === 'playerAction' && !busy && cardsToDeal === 0 && effects.length === 0";
+
+    async function owlFight(seed = 1, boss = "corruptedBear") {
+      const frame = await loadCombat(`testClass=owl&boss=${boss}&seed=${seed}`);
+      const w = frame.contentWindow;
+      await until(w, READY);
+      eq(w.eval("activeClassId"), "owl", "fighting as the Owl");
+      return { frame, w };
+    }
+
+    // Helper source evaluated inside the combat page: hit(insight, cost) runs
+    // owlHit for 10 base damage against a 1000-Sanity dummy.
+    const HELPERS = `
+      const dummy = () => ({ sanity:1000, maxSanity:1000, armor:0 });
+      const owl = (insight = 0, preserve = false) => {
+        const p = createCharacter("owl"); p.insight = insight; p.preserveInsight = preserve; return p;
+      };
+      const hit = (insight, cost, preserve = false) => {
+        const p = owl(insight, preserve); const t = dummy();
+        owlHit(p, t, 10, cost);
+        return { dmg:1000 - t.sanity, left:p.insight, preserve:p.preserveInsight };
+      };
+      const cardCost = id => getOwlAbility(id).energyCost;
+    `;
+
+    // ---------------------------------------------------------------
+    test("Insight accumulates without a cap and persists through real rounds", async () => {
+      const { frame, w } = await owlFight(1);
+      const r = run(w, HELPERS + `
+        const p = owl(0);
+        owlWingGust(p, dummy());            // +25
+        owlPatientHunter(p, dummy());       // +75
+        const afterTwo = p.insight;
+        for (let i = 0; i < 4; i++) owlPatientHunter(p, dummy());
+        return { afterTwo, uncapped:p.insight };
+      `);
+      eq(r.afterTwo, 100, "25 + 75 adds up"); eq(r.uncapped, 400, "no 100% cap");
+
+      w.eval("player.sanity = 5000; player.maxSanity = 5000; player.insight = 60;");
+      for (let round = 1; round <= 2; round++) {
+        w.eval("openDiscardPhase(); skipDiscardPhase();");
+        await until(w, READY, 30000);
+        eq(w.eval("player.insight"), 60, `Insight kept after round ${round}`);
+      }
+      frame.remove();
+    });
+
+    test("Boundaries 0 / 99 / 100 / 101 / 250 for 2-, 3- and 4-cost attacks", async () => {
+      const { frame, w } = await owlFight(2);
+      const r = run(w, HELPERS + `
+        const out = {};
+        for (const insight of [0, 99, 100, 101, 250])
+          for (const cost of [2, 3, 4]) out[cost + "@" + insight] = hit(insight, cost);
+        return out;
+      `);
+      for (const insight of [0, 99, 100, 101, 250]) {
+        const two = r["2@" + insight];
+        eq(two.dmg, 10, `2-cost at ${insight}%: no bonus`); eq(two.left, insight, `2-cost at ${insight}%: kept`);
+      }
+      const expected = { 0:10, 99:19, 100:20, 101:20, 250:35 };   // 10 base +Insight%, rounded down
+      for (const insight of [0, 99, 100]) {
+        eq(r["3@" + insight].dmg, expected[insight], `3-cost at ${insight}%: bonus`);
+        eq(r["3@" + insight].left, 0, `3-cost at ${insight}%: consumed`);
+      }
+      for (const insight of [101, 250]) {
+        eq(r["3@" + insight].dmg, 10, `3-cost at ${insight}%: no bonus`);
+        eq(r["3@" + insight].left, insight, `3-cost at ${insight}%: kept`);
+      }
+      for (const insight of [0, 99, 100, 101, 250]) {
+        eq(r["4@" + insight].dmg, expected[insight], `4-cost at ${insight}%: bonus`);
+        eq(r["4@" + insight].left, 0, `4-cost at ${insight}%: consumed`);
+      }
+      frame.remove();
+    });
+
+    test("Every Owl card follows the rule for its printed cost", async () => {
+      const { frame, w } = await owlFight(3);
+      const r = run(w, HELPERS + `
+        const out = {};
+        for (const [id, fn] of Object.entries(OwlAbilities)) {
+          if (id === "perfectForesight") continue;
+          const at = insight => { const p = owl(insight); p.sanity = 100; const t = dummy(); t.sanity = 900;
+            fn(p, t); return { left:p.insight, dmg:900 - t.sanity }; };
+          out[id] = { cost:cardCost(id), at100:at(100), at101:at(101) };
+        }
+        return out;
+      `);
+      // Insight gained by the card itself (after its own hit; Predatory Vision gets +50 above 75% enemy Sanity).
+      const gains = { wingGust:25, patientHunter:75, predatoryVision:75, heightenedSenses:50, sharpenedPlumage:25 };
+      for (const [id, card] of Object.entries(r)) {
+        const gain = gains[id] ?? 0;
+        if (card.cost === 2) {
+          eq(card.at100.left, 100 + gain, `${id} (2-cost) keeps Insight at 100`);
+          eq(card.at101.left, 101 + gain, `${id} (2-cost) keeps Insight at 101`);
+        } else if (card.cost === 3) {
+          eq(card.at100.left, gain, `${id} (3-cost) consumes at 100`);
+          eq(card.at101.left, 101 + gain, `${id} (3-cost) keeps at 101`);
+          assert(card.at100.dmg > card.at101.dmg, `${id} (3-cost) hits harder at 100 than 101`);
+        } else {
+          eq(card.at100.left, gain, `${id} (4-cost) consumes at 100`);
+          eq(card.at101.left, gain, `${id} (4-cost) consumes at 101`);
+        }
+      }
+      frame.remove();
+    });
+
+    test("Calculated Assault at exactly 100% and Fatal Descent above 100% get their bonuses", async () => {
+      const { frame, w } = await owlFight(4);
+      const r = run(w, HELPERS + `
+        const strike = (fn, insight) => { const p = owl(insight); const t = dummy(); fn(p, t); return 1000 - t.sanity; };
+        return {
+          assault99:strike(owlCalculatedAssault, 99), assault100:strike(owlCalculatedAssault, 100),
+          descent100:strike(owlFatalDescent, 100), descent101:strike(owlFatalDescent, 101)
+        };
+      `);
+      eq(r.assault99, Math.floor(45 * 1.99), "Calculated Assault at 99%: no +20");
+      eq(r.assault100, (45 + 20) * 2, "Calculated Assault at 100%: +20, then +100%");
+      eq(r.descent100, 65 * 2, "Fatal Descent at 100%: no +20");
+      eq(r.descent101, Math.floor((65 + 20) * 2.01), "Fatal Descent at 101%: +20, then +101%");
+      frame.remove();
+    });
+
+    test("Perfect Foresight: +100 only below 100%, preserves the next eligible attack once", async () => {
+      const { frame, w } = await owlFight(5);
+      const r = run(w, HELPERS + `
+        const low = owl(40); owlPerfectForesight(low, dummy());
+        const high = owl(150); owlPerfectForesight(high, dummy());
+        const at99 = owl(99); owlPerfectForesight(at99, dummy());
+
+        // 140% with the flag: 2-cost and ineligible 3-cost attacks leave the flag alone.
+        const p = owl(140, true); const t = dummy();
+        owlRazorFeathers(p, t); const afterTwo = { left:p.insight, flag:p.preserveInsight };
+        owlFeatherVolley(p, t); const afterThree = { left:p.insight, flag:p.preserveInsight };
+        let before = t.sanity; owlFeatherBarrage(p, t);
+        const firstFour = { left:p.insight, flag:p.preserveInsight, dmg:before - t.sanity };
+        before = t.sanity; owlFeatherBarrage(p, t);
+        const secondFour = { left:p.insight, dmg:before - t.sanity };
+        return { low:[low.insight, low.preserveInsight], high:[high.insight, high.preserveInsight],
+                 at99:at99.insight, afterTwo, afterThree, firstFour, secondFour };
+      `);
+      eq(r.low[0], 140, "40% -> 140%"); eq(r.low[1], true, "flag set");
+      eq(r.high[0], 150, "150% stays 150%"); eq(r.high[1], true, "flag set even without a gain");
+      eq(r.at99, 199, "99% -> 199%");
+      eq(r.afterTwo.left, 140, "2-cost keeps Insight"); eq(r.afterTwo.flag, true, "2-cost keeps the flag");
+      eq(r.afterThree.left, 140, "3-cost above 100% keeps Insight"); eq(r.afterThree.flag, true, "and keeps the flag");
+      eq(r.firstFour.left, 140, "first 4-cost preserved"); eq(r.firstFour.flag, false, "flag used up");
+      eq(r.firstFour.dmg, Math.floor(65 * 2.4), "preserved attack still gets the +140% bonus");
+      eq(r.secondFour.left, 0, "second 4-cost consumes"); eq(r.secondFour.dmg, Math.floor(65 * 2.4), "with the full bonus");
+      frame.remove();
+    });
+
+    test("High-cost cards: affordable only with enough energy, playable in the real engine", async () => {
+      const { frame, w } = await owlFight(6);
+      const r = run(w, `
+        // Cards go into the arena freely; the energy cost is checked when attacking (canAim).
+        combatPhase = "playerAction";
+        const card = makeCard("Perfect Foresight", "combat", getOwlAbility("perfectForesight"));
+        const barrage = makeCard("Feather Barrage", "combat", getOwlAbility("featherBarrage"));
+        board.push(card, barrage);
+        const out = {};
+        player.energy = 4; out.at4 = canAim(card);
+        player.energy = 5; out.at5 = canAim(card);
+        player.energy = 3; out.barrage3 = canAim(barrage);
+        player.energy = 4; out.barrage4 = canAim(barrage);
+        board.splice(board.indexOf(barrage), 1);
+        // Starting energy cards can reach 5: Double (+2) + Double (+2) + Basic (+1).
+        out.reach = ["doubleEnergy", "doubleEnergy", "basicEnergy"]
+          .reduce((sum, id) => sum + getEnergyCard(id).energyProvided, 0);
+        player.energy = 5; player.insight = 30;
+        return out;
+      `);
+      eq(r.at4, false, "Perfect Foresight (5) not playable at 4 energy");
+      eq(r.at5, true, "Perfect Foresight playable at 5 energy");
+      eq(r.barrage3, false, "Feather Barrage (4) not playable at 3"); eq(r.barrage4, true, "playable at 4");
+      eq(r.reach, 5, "three starting energy cards can pay for a 5-cost card");
+      w.eval("performAttack(board.find(c => c.data.id === 'perfectForesight'))");
+      await until(w, "!busy && effects.length === 0");
+      const after = run(w, `return { energy:player.energy, insight:player.insight, preserve:player.preserveInsight };`);
+      eq(after.energy, 0, "5 energy spent"); eq(after.insight, 130, "+100 Insight");
+      eq(after.preserve, true, "next eligible attack preserved");
+      frame.remove();
+    });
+
+    test("Insight achievements count in a real adventure fight (Patient Energy, Calculated Assault, Predatory Vision)", async () => {
+      const backup = localStorage.getItem(PROFILE_KEY);
+      try {
+        const starter = await loadCombat("testClass=owl&seed=7");
+        const deck = JSON.parse(starter.contentWindow.eval("JSON.stringify(createStarterDeck('owl'))"));
+        starter.remove();
+        deck.id = "owl-deck";
+        const run1 = { profileId:"owl-test", classId:"owl", territoryId:"corruptedBear", bossId:"corruptedBear",
+          runId:"owl-run", currentNodeId:"start", completedNodeIds:["start"], pendingNodeId:"forest-guard",
+          encounterId:"owl-enc", minionCorruption:0.5, eventOffers:{}, effects:[], deckSnapshot:deck, status:"active" };
+        localStorage.setItem(PROFILE_KEY, JSON.stringify([{ id:"owl-test", name:"Owl Test", selectedClassId:"owl",
+          achievements:[], classes:{}, savedDecks:[deck], paths:{ pendingAdventure:run1 },
+          progression:{ unlockedTerritories:["corruptedBear"], defeatedBosses:[], territoryCompletions:0, storyCompleted:false } }]));
+        const params = new URLSearchParams({ profile:"owl-test", runId:"owl-run", encounterId:"owl-enc",
+          pathNode:"forest-guard", territory:"corruptedBear", class:"owl", effects:"[]", deckId:"owl-deck",
+          enemies:JSON.stringify([{ id:"hollowclaw", name:"Hollowclaw", bossId:"corruptedBear", maxSanity:150,
+                                    damageMultiplier:0.5, corruptionEffectiveness:0.5 }]) });
+        const frame = await loadCombat(params.toString());
+        const w = frame.contentWindow;
+        await until(w, READY);
+        eq(w.eval("AchievementCombat.isActive()"), true, "achievement tracking active in an adventure fight");
+
+        // Plays an Owl card through the real card path (energy check skipped).
+        const play = async id => {
+          w.eval(`(() => { const c = makeCard(getOwlAbility("${id}").name, "combat",
+                    Object.assign({}, getOwlAbility("${id}"), { energyCost:0 }));
+                    enemy.sanity = enemy.maxSanity; board.push(c); performAttack(c); })()`);
+          await until(w, "!busy && effects.length === 0");
+        };
+        const progress = () => {
+          const p = JSON.parse(localStorage.getItem(PROFILE_KEY)).find(p => p.id === "owl-test");
+          return { owl:(p.achievementProgress && p.achievementProgress.owl) || {}, earned:p.achievements };
+        };
+
+        for (let i = 0; i < 4; i++) await play("wingGust");      // 4 x 25% = exactly 100%
+        let p = progress();
+        eq(w.eval("player.insight"), 100, "Insight at 100%");
+        eq(p.owl.insightGenerated, 100, "100 Insight generated");
+        eq(p.owl.peakInsight, 100, "peak 100%");
+        assert(p.earned.includes("owl_patient_energy"), "Patient Energy earned at 100%");
+
+        await play("featherVolley");                              // 3-cost at exactly 100%
+        p = progress();
+        eq(w.eval("player.insight"), 0, "consumed");
+        eq(p.owl.exactInsightConsumptions, 1, "one exact-100% consumption counted");
+
+        w.eval("player.insight = 101;");
+        await play("featherBarrage");                             // 101%: not exactly 100
+        eq(progress().owl.exactInsightConsumptions, 1, "101% consumption does not count");
+
+        for (let i = 0; i < 8; i++) await play("wingGust");      // +200 more
+        p = progress();
+        eq(p.owl.insightGenerated, 300, "300 Insight generated in total");
+        assert(p.earned.includes("owl_unlock_predatoryVision"), "Predatory Vision unlocked at 300");
+        frame.remove();
+      } finally {
+        if (backup === null) localStorage.removeItem(PROFILE_KEY);
+        else localStorage.setItem(PROFILE_KEY, backup);
+      }
+    });
+
+    // ---------------------------------------------------------------
+    async function runAll() {
+      const pre = document.getElementById("results");
+      const current = document.getElementById("current");
+      for (let i = 0; i < tests.length; i++) {
+        const [name, body] = tests[i];
+        current.textContent = `Test ${i + 1} of ${tests.length}: ${name}`;
+        let status = "PASS", detail = name;
+        try { await body(); } catch (error) { status = "FAIL"; failures++; detail = name + " -> " + error.message; }
+        results.push([status, name]);
+        const line = document.createElement("div");
+        line.className = status === "PASS" ? "pass" : "fail";
+        line.textContent = `${status}  ${detail}`;
+        pre.appendChild(line);
+        document.querySelectorAll("iframe").forEach(frame => frame.remove());
+      }
+      current.textContent = "";
+      document.getElementById("summary").textContent = failures === 0
+        ? `PASS: ${results.length} Owl mechanics tests`
+        : `FAIL: ${failures} of ${results.length} Owl mechanics tests failed`;
+      document.body.dataset.done = "true";
+    }
+    runAll();
+  </script>
+</body>
+</html>

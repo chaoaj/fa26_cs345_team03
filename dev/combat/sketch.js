@@ -1690,6 +1690,7 @@ function startNextRound() {
   const refill = () => {
     if (actionToken !== combatActionToken || gameOverMessage) return;
     cardsToDeal = Math.max(0, START_HAND_SIZE - hand.length);
+    guaranteeEnergyDraw(cardsToDeal);
     dealTimer = 0;
     if (cardsToDeal === 0) setPhase("playerAction");
   };
@@ -1700,6 +1701,51 @@ function startNextRound() {
   } else {
     refill();
   }
+}
+
+// A new round always lets the player attack: after the refill the hand holds
+// at least one energy card, and enough energy cards to pay for its cheapest
+// combat card. When the kept hand plus the cards about to be drawn fall
+// short, the nearest energy cards deeper in the deck are swapped into the
+// draw, replacing the most expensive combat cards being drawn. Nothing else
+// in the shuffled order moves, so seeded fights stay reproducible. The
+// tutorial keeps its scripted order. Returns the number of swaps made.
+function guaranteeEnergyDraw(count) {
+  if (tutorialMode || count <= 0 || deck.length === 0) return 0;
+
+  const firstDrawn = Math.max(0, deck.length - count); // cards are drawn from the end
+  const coming = () => [...hand, ...deck.slice(firstDrawn)];
+  const enough = () => {
+    const cards = coming();
+    const energyCards = cards.filter(card => card.type === "energy");
+    if (energyCards.length === 0) return false;
+    const costs = cards.filter(card => card.type === "combat").map(getCardCost);
+    if (costs.length === 0) return true;
+    const energy = energyCards.reduce((sum, card) => sum + (card.data.energyProvided ?? 1), 0);
+    return energy >= Math.min(...costs);
+  };
+
+  let swaps = 0;
+  let source = firstDrawn - 1; // next deck position to look for an energy card
+  while (!enough()) {
+    while (source >= 0 && deck[source].type !== "energy") source--;
+    if (source < 0) break; // no energy left below the draw
+
+    // Replace the most expensive combat card that is about to be drawn.
+    let slot = -1;
+    for (let i = firstDrawn; i < deck.length; i++) {
+      if (deck[i].type === "combat" &&
+          (slot === -1 || getCardCost(deck[i]) > getCardCost(deck[slot]))) {
+        slot = i;
+      }
+    }
+    if (slot === -1) break; // nothing in the draw can be replaced
+
+    [deck[source], deck[slot]] = [deck[slot], deck[source]];
+    source--;
+    swaps++;
+  }
+  return swaps;
 }
 
 // ---------- Discard phase ----------
