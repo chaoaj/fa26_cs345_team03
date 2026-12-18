@@ -158,7 +158,7 @@
         assert(profile.progression.defeatedBosses.length === 0, "nothing recorded");
         profiles = [profile];
         selectedProfile = profile;
-        assert(!pathSelectBossRoute("corruptedOwl"), "selection handler rejects locked Owl");
+        assert(!pathStartNewRun("bear", "corruptedOwl", makeDeck()), "selection handler rejects locked Owl");
         assert(!pathStartNewRun("bear", "corruptedWolf", makeDeck()), "direct start rejects locked Wolf");
         assert(getTerritoryPrerequisite(profile, "corruptedOwl").includes("previous territory"), "prerequisite shown");
       });
@@ -639,7 +639,7 @@
         assert(!selectedProfile.paths.pendingAdventure && !selectedProfile.paths.activeAdventure, "no retry node");
       });
 
-      test("Boss victory completes exactly one run and clears effects", () => {
+      test("Boss victory completes exactly one run and keeps its effects for Next Territory", () => {
         startRun(makeProfile("bosswin"));
         pathRun.effects.push({ id:"e2", attribute:"maximumSanity", percentage:200 });
         pathRun.currentNodeId = "old-shrine";
@@ -648,7 +648,7 @@
         const { runId, encounterId } = pathRun;
         returnFromCombat("won", runId, encounterId, "forest-boss");
         assert(gameState === "pathVictory" && pathRun.status === "completed", "victory screen");
-        assert(pathRun.effects.length === 0, "effects cleared");
+        assert(pathRun.effects.length === 1, "effects kept until the player moves on");
         assert(selectedProfile.progression.territoryCompletions === 1, "one completion");
         assert(isTerritoryUnlocked(selectedProfile, "corruptedOwl") && !isTerritoryUnlocked(selectedProfile, "corruptedRabbit"), "next territory unlocked");
         assert(pathNextTerritoryId() === "corruptedOwl", "victory offers the next territory");
@@ -727,6 +727,9 @@
 
       test("Next Territory after a boss victory starts the following boss's path", () => {
         startRun(makeProfile("nextTerritory"));
+        pathRun.effects.push({ id:"b1", attribute:"outgoingDamage", percentage:100, kind:"Buff" },
+                             { id:"b2", attribute:"maximumSanity", percentage:200, kind:"Buff" },
+                             { id:"k1", attribute:"healingEffectiveness", percentage:-25, kind:"Curse" });
         pathRun.currentNodeId = "old-shrine";
         pathRun.completedNodeIds.push("forest-guard", "old-shrine");
         pathSelectNode("forest-boss");
@@ -735,7 +738,48 @@
         const oldRunId = pathRun.runId;
         assert(pathStartNextTerritory(), "next territory starts");
         assert(gameState === "pathMap" && pathRun.bossId === "corruptedOwl" &&
-          pathRun.runId !== oldRunId && pathRun.status === "active" && pathRun.effects.length === 0, "fresh Corrupted Owl run");
+          pathRun.runId !== oldRunId && pathRun.status === "active", "fresh Corrupted Owl run");
+        assert(pathRun.currentNodeId === "start" && pathRun.completedNodeIds.join() === "start", "new path from the start");
+        assert(pathRun.effects.map(effect => effect.id).join() === "b1,b2", "buffs carried, curse left behind");
+        assert(JSON.stringify(selectedProfile.paths.activeAdventure.effects) === JSON.stringify(pathRun.effects),
+          "carried buffs saved with the new territory's run");
+      });
+
+      test("Carried buffs never reach a new run", () => {
+        const finishTerritory = () => {
+          pathRun.currentNodeId = "old-shrine";
+          pathRun.completedNodeIds.push("forest-guard", "old-shrine");
+          pathSelectNode("forest-boss");
+          returnFromCombat("won", pathRun.runId, pathRun.encounterId, "forest-boss");
+          assert(gameState === "pathVictory", "victory screen");
+        };
+        const buff = () => ({ id:"keep", attribute:"outgoingDamage", percentage:100, kind:"Buff" });
+
+        // Main Menu from the victory screen ends the adventure: a new run starts clean.
+        startRun(makeProfile("noCarryMenu"));
+        pathRun.effects.push(buff());
+        finishTerritory();
+        assert(pathEndAdventure() && pathRun === null, "Main Menu ends the adventure");
+        assert(pathStartNewRun("bear", "corruptedOwl", makeDeck()) && pathRun.effects.length === 0, "new run from territory selection is clean");
+
+        // Carried into territory 2, then restart, defeat or End Adventure: all clean.
+        for (const exit of ["restart", "defeat", "end"]) {
+          startRun(makeProfile("noCarry-" + exit));
+          pathRun.effects.push(buff());
+          finishTerritory();
+          assert(pathStartNextTerritory() && pathRun.effects.length === 1, exit + ": buff carried into territory 2");
+          if (exit === "restart") {
+            assert(pathRestartRun() && pathRun.effects.length === 0, "restart: new run starts clean");
+          } else if (exit === "defeat") {
+            assert(pathTerminateRun("lost", true) && pathRun === null, "defeat ends the run");
+            assert(pathStartNewRun("bear", "corruptedOwl", makeDeck()) && pathRun.effects.length === 0, "defeat: next run starts clean");
+          } else {
+            assert(pathEndAdventure() && pathRun === null, "end adventure");
+            assert(pathStartNewRun("bear", "corruptedOwl", makeDeck()) && pathRun.effects.length === 0, "end: next run starts clean");
+          }
+          assert(!(selectedProfile.paths.activeAdventure?.effects || []).some(effect => effect.id === "keep"),
+            exit + ": nothing carried in the saved run");
+        }
       });
 
       test("Restart and fresh entry start with no previous effects", () => {

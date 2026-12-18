@@ -1,0 +1,5 @@
+{
+  "summary": "PASS: 7 Owl mechanics tests",
+  "results": "PASS  Insight accumulates without a cap and persists through real rounds\nPASS  Boundaries 0 / 99 / 100 / 101 / 250 for 2-, 3- and 4-cost attacks\nPASS  Every Owl card follows the rule for its printed cost\nPASS  Calculated Assault at exactly 100% and Fatal Descent above 100% get their bonuses\nPASS  Perfect Foresight: +100 only below 100%, preserves the next eligible attack once\nPASS  High-cost cards: affordable only with enough energy, playable in the real engine\nPASS  Insight achievements count in a real adventure fight (Patient Energy, Calculated Assault, Predatory Vision)",
+  "javascriptErrors": []
+}

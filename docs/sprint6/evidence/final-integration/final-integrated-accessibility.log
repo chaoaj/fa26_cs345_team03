@@ -1,0 +1,200 @@
+
+========== keyboard-navigation-check.cjs ==========
+PASS: Enter opens profile selection
+PASS: Three profile slots and Back registered
+PASS: Native Tab navigation
+PASS: Arrow key navigation
+PASS: WASD navigation
+PASS: Number key navigation
+PASS: Forward and reverse Tab navigation
+PASS: Profile creation modal takes priority
+PASS: Profile text entry preserved
+PASS: All seven main menu controls registered
+PASS: Keyboard opens class selection
+PASS: Keyboard selects Wolf class
+PASS: Keyboard dismisses class story
+PASS: Keyboard confirms and saves class
+PASS: Zero uncaught JavaScript errors
+
+ALL KEYBOARD NAVIGATION CHECKS PASSED
+
+========== keyboard-settings-check.cjs ==========
+Profile state: {
+  gameState: 'mainMenu',
+  creatingProfile: false,
+  selectedProfile: 'KeyboardQA'
+}
+PASS: Profile created and main menu ready
+PASS: Main menu registers all three sliders
+PASS: Main menu music adjustment
+PASS: Main menu Tab and Space activation
+PASS: Main menu brightness adjustment
+PASS: Main menu sound effects adjustment
+PASS: Main menu Restore Defaults activation
+PASS: Main menu Escape closes settings
+PASS: Combat registers all three sliders
+PASS: Combat music adjustment
+PASS: Combat Tab and Space activation
+PASS: Combat brightness adjustment
+PASS: Combat sound effects adjustment
+PASS: Combat Restore Defaults activation
+PASS: Combat state preserved during settings
+PASS: Keyboard closes combat settings
+PASS: Zero uncaught JavaScript errors
+
+ALL SETTINGS KEYBOARD CHECKS PASSED
+
+========== keyboard-adventure-check.cjs ==========
+PASS: Keyboard opens territory selection
+PASS: Only unlocked territories registered
+PASS: Keyboard selects unlocked territory
+PASS: Only available path nodes registered
+PASS: Keyboard opens event offer
+PASS: Returning preserves the original offer
+PASS: Keyboard opens adventure settings
+PASS: Escape closes adventure settings
+PASS: Leaving and resuming preserves run
+PASS: Zero uncaught JavaScript errors
+
+ALL ADVENTURE KEYBOARD CHECKS PASSED
+
+========== keyboard-combat-check.cjs ==========
+PASS: Keyboard advances tutorial
+PASS: All seven hand cards registered
+PASS: Number key selects correct hand card
+PASS: Keyboard moves combat card into arena
+PASS: Unaffordable attack blocked
+PASS: Keyboard generates Energy
+PASS: Keyboard attack damages enemy
+PASS: Correct Energy cost deducted
+PASS: Keyboard opens discard phase
+Discard diagnostic: {
+  phase: 'playerDiscard',
+  busy: false,
+  selected: 1,
+  focused: '1. Basic Energy, Keep card',
+  handSize: 5,
+  forced: false,
+  settingsOpen: false
+}
+PASS: Space selects card for discard
+PASS: Space deselects card
+PASS: Keyboard cancels discard phase
+PASS: Keyboard confirms discard
+PASS: Enemy turn completes and player regains control
+PASS: Keyboard opens combat settings
+PASS: Escape resumes combat
+PASS: Accelerated simulation excludes keyboard controls
+PASS: Zero uncaught JavaScript errors
+
+ALL COMBAT KEYBOARD CHECKS PASSED
+
+========== keyboard-deck-achievement-check.cjs ==========
+PASS: Test profile created
+PASS: Wolf class selected
+
+========== ACHIEVEMENTS ==========
+Achievement controls: 11
+PASS: Keyboard switches achievement category
+PASS: Achievement next page
+PASS: Achievement previous page
+
+========== DECK BUILDER ==========
+Deck builder controls: 35
+PASS: Locked card cannot be added
+PASS: Keyboard removes card
+Restoration diagnostic: {
+  expected: {
+    id: 'deck_1797560418433_o15kuv',
+    name: 'Wolf Starter',
+    classId: 'wolf',
+    cards: [
+      'basicEnergy',       'basicEnergy',      'basicEnergy',
+      'basicEnergy',       'basicEnergy',      'coordinatedStrike',
+      'coordinatedStrike', 'doubleEnergy',     'doubleEnergy',
+      'doubleEnergy',      'doubleEnergy',     'doubleEnergy',
+      'fangStrike',        'fangStrike',       'fangStrike',
+      'fierceEnergy',      'fierceEnergy',     'flankingAttack',
+      'flankingAttack',    'huntingGrounds',   'huntingGrounds',
+      'packBond',          'packBond',         'packFormation',
+      'packFormation',     'protectiveEnergy', 'rallyingHowl',
+      'rallyingHowl',      'recoveryEnergy',   'recoveryEnergy',
+      'recoveryEnergy',    'savageClaw',       'savageClaw',
+      'swiftFang',         'swiftFang',        'swiftFang',
+      'vitalEnergy',       'vitalEnergy',      'vitalEnergy',
+      'vitalEnergy'
+    ],
+    createdAt: '2026-12-18T02:20:18.433Z'
+  },
+  actual: {
+    id: 'deck_1797560418433_o15kuv',
+    name: 'Wolf Starter',
+    classId: 'wolf',
+    cards: [
+      'basicEnergy',       'basicEnergy',      'basicEnergy',
+      'basicEnergy',       'basicEnergy',      'coordinatedStrike',
+      'coordinatedStrike', 'doubleEnergy',     'doubleEnergy',
+      'doubleEnergy',      'doubleEnergy',     'doubleEnergy',
+      'fangStrike',        'fangStrike',       'fangStrike',
+      'fierceEnergy',      'fierceEnergy',     'flankingAttack',
+      'flankingAttack',    'huntingGrounds',   'huntingGrounds',
+      'packBond',          'packBond',         'packFormation',
+      'packFormation',     'protectiveEnergy', 'rallyingHowl',
+      'rallyingHowl',      'recoveryEnergy',   'recoveryEnergy',
+      'recoveryEnergy',    'savageClaw',       'savageClaw',
+      'swiftFang',         'swiftFang',        'swiftFang',
+      'vitalEnergy',       'vitalEnergy',      'vitalEnergy',
+      'vitalEnergy'
+    ],
+    createdAt: '2026-12-18T02:20:18.433Z'
+  }
+}
+PASS: Keyboard restores removed card
+PASS: Energy collection filter
+PASS: Combat collection filter
+PASS: Current deck scrolls down
+PASS: Current deck scrolls up
+PASS: Brief Enter press cannot delete deck
+PASS: Early release prevents deletion
+PASS: Keyboard cancels deck deletion
+
+========== RUNTIME SUMMARY ==========
+Unique browser errors: 0
+PASS: Both screens register keyboard controls
+
+========== keyboard-deletion-final-check.cjs ==========
+PASS: Startup reaches profile selection using keyboard
+PASS: Profile creation restores keyboard focus
+PASS: Class selection receives automatic focus
+PASS: Class story receives automatic focus
+PASS: Closing story restores selected class
+PASS: Main menu restores previous selection
+PASS: Achievements receives automatic focus
+PASS: Achievement category change preserves focus
+PASS: Achievement pagination retains keyboard access
+PASS: Achievements returns focus to main menu
+PASS: Deck builder receives automatic focus
+PASS: Deletion confirmation defaults to Cancel
+PASS: Cancel restores previous deck builder focus
+PASS: Deck builder returns focus to main menu
+PASS: Moving focus away interrupts deletion
+PASS: Releasing Space early preserves deck
+PASS: Deletion cannot occur before hold threshold
+PASS: Sustained keyboard hold deletes test deck
+PASS: Starter deck replacement remains intact
+PASS: Keyboard focus restored after deletion
+
+========== FINAL RESULTS ==========
+Functional checks passed: 20
+Uncaught JavaScript errors: 0
+Programmatic focus calls: 0
+Mouse interactions: 0
+
+========== OWL MECHANICS ==========
+{
+  "summary": "PASS: 7 Owl mechanics tests",
+  "results": "PASS  Insight accumulates without a cap and persists through real rounds\nPASS  Boundaries 0 / 99 / 100 / 101 / 250 for 2-, 3- and 4-cost attacks\nPASS  Every Owl card follows the rule for its printed cost\nPASS  Calculated Assault at exactly 100% and Fatal Descent above 100% get their bonuses\nPASS  Perfect Foresight: +100 only below 100%, preserves the next eligible attack once\nPASS  High-cost cards: affordable only with enough energy, playable in the real engine\nPASS  Insight achievements count in a real adventure fight (Patient Energy, Calculated Assault, Predatory Vision)",
+  "javascriptErrors": []
+}
+
+========== FINAL TESTS COMPLETE ==========

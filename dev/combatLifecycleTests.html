@@ -737,6 +737,110 @@
       frame.remove();
     });
 
+    test("Energy guarantee: a refill deals enough energy cards for the cheapest attack; otherwise nothing changes", async () => {
+      // Owl cards all cost 2 or more, so a single +1 energy card is not enough.
+      const frame = await loadCombat("testClass=owl&boss=corruptedBear&seed=40");
+      const w = frame.contentWindow;
+      await until(w, READY);
+      const r = run(w, `
+        const all = [...deck, ...hand];
+        const byId = id => all.filter(c => c.data.id === id);
+        const basics = all.filter(c => c.type === "energy" && c.data.energyProvided === 1);
+        const doubles = all.filter(c => c.type === "energy" && c.data.energyProvided === 2);
+        const costly = all.filter(c => c.type === "combat" && getCardCost(c) >= 2);
+        const ids = cards => cards.map(c => all.indexOf(c)).join();
+        const setUp = (deckCards, handCards) => { deck.length = 0; deck.push(...deckCards); hand.length = 0; hand.push(...handCards); };
+        const energyIn = cards => cards.filter(c => c.type === "energy").reduce((n, c) => n + c.data.energyProvided, 0);
+        const out = {};
+
+        // Kept hand: three 2+-cost attacks. Next 4 draws: attacks. Deeper: three +1 energy cards.
+        const keep = costly.slice(0, 3), drawRun = costly.slice(3, 7), deeper = costly.slice(7, 13);
+        setUp([basics[0], basics[1], ...deeper, basics[2], ...drawRun], keep);
+        const before = deck.slice();
+        out.swaps = guaranteeEnergyDraw(4);
+        const drawn = deck.slice(deck.length - 4);
+        const cheapest = Math.min(...[...keep, ...drawn].filter(c => c.type === "combat").map(getCardCost));
+        out.enough = energyIn(drawn) >= cheapest && drawn.some(c => c.type === "energy");
+        out.nearestFirst = drawn.includes(basics[2]) && (out.swaps < 2 || drawn.includes(basics[1]));
+        out.moved = deck.filter((c, i) => c !== before[i]).length;
+        out.sameCards = [...deck].sort((x, y) => all.indexOf(x) - all.indexOf(y)).every((c, i, arr) =>
+          c === [...before].sort((x, y) => all.indexOf(x) - all.indexOf(y))[i]);
+
+        // A +2 card already being drawn covers a 2-cost attack: untouched.
+        setUp([basics[0], ...deeper, ...drawRun.slice(0, 3), doubles[0]], keep);
+        let snap = ids(deck); out.alreadyEnough = guaranteeEnergyDraw(4) === 0 && ids(deck) === snap;
+        // Energy kept in hand already covers it: untouched.
+        setUp([basics[0], ...deeper, ...drawRun], [doubles[0], ...keep.slice(0, 2)]);
+        snap = ids(deck); out.handEnough = guaranteeEnergyDraw(4) === 0 && ids(deck) === snap;
+        // One +1 card in hand is not enough for a 2-cost attack: one more is dealt.
+        setUp([basics[0], ...deeper, ...drawRun], [basics[1], ...keep.slice(0, 2)]);
+        out.topUp = guaranteeEnergyDraw(4) === 1 && deck.slice(deck.length - 4).includes(basics[0]);
+
+        // No energy in the deck, nothing to draw, or the tutorial: no change, no error.
+        setUp([...deeper, ...drawRun], keep);
+        snap = ids(deck); out.noEnergy = guaranteeEnergyDraw(4) === 0 && ids(deck) === snap;
+        out.noDraw = guaranteeEnergyDraw(0) === 0;
+        setUp([basics[0], ...deeper, ...drawRun], keep);
+        tutorialMode = true; snap = ids(deck);
+        out.tutorial = guaranteeEnergyDraw(4) === 0 && ids(deck) === snap;
+        tutorialMode = false;
+        return out;
+      `);
+      assert(r.swaps >= 1, "at least one swap"); eq(r.enough, true, "enough energy for the cheapest attack");
+      eq(r.nearestFirst, true, "nearest energy cards moved first"); eq(r.moved, r.swaps * 2, "only swapped positions changed");
+      eq(r.sameCards, true, "same cards");
+      eq(r.alreadyEnough, true, "enough already being drawn: no change"); eq(r.handEnough, true, "enough in hand: no change");
+      eq(r.topUp, true, "a +1 card in hand is topped up for a 2-cost attack");
+      eq(r.noEnergy, true, "no energy in deck: no change"); eq(r.noDraw, true, "nothing to draw: no change");
+      eq(r.tutorial, true, "tutorial keeps its scripted order");
+      frame.remove();
+    });
+
+    test("Energy guarantee: an Owl with only +1 energy cards left can still attack every new turn", async () => {
+      const frame = await loadCombat("testClass=owl&boss=corruptedBear&seed=44");
+      const w = frame.contentWindow;
+      await until(w, READY);
+      w.eval("player.sanity = 5000; player.maxSanity = 5000;");
+      // Keep only +1 energy cards (Basic, Vital, ...) in play.
+      w.eval(`window.__aside = [];
+        for (const pile of [deck, hand]) for (let i = pile.length - 1; i >= 0; i--)
+          if (pile[i].type === "energy" && pile[i].data.energyProvided !== 1) window.__aside.push(...pile.splice(i, 1));
+        layoutHand();`);
+      for (let round = 0; round < 3; round++) {
+        w.eval("openDiscardPhase(); for (const c of hand) toggleDiscardSelection(c); confirmDiscardPhase();");
+        await until(w, READY, 30000);
+        const r = JSON.parse(w.eval(`JSON.stringify({
+          energy:hand.filter(c => c.type === "energy").reduce((n, c) => n + c.data.energyProvided, 0),
+          cheapest:Math.min(...hand.filter(c => c.type === "combat").map(getCardCost)), hand:hand.length })`));
+        eq(r.hand, 7, "hand refilled to 7");
+        assert(r.energy >= r.cheapest, `round ${round + 1}: ${r.energy} energy in hand pays for a ${r.cheapest}-cost attack`);
+      }
+      frame.remove();
+    });
+
+    test("Energy guarantee in real rounds: every new turn starts with an energy card in hand", async () => {
+      for (const seed of [41, 42, 43]) {
+        const { frame, w } = await freshFight(seed);
+        w.eval("player.sanity = 5000; player.maxSanity = 5000;");
+        // Worst case: set aside all but one energy card, so a normal shuffle
+        // would almost never deal it.
+        w.eval(`window.__aside = [];
+          for (const pile of [deck, hand]) for (let i = pile.length - 1; i >= 0; i--)
+            if (pile[i].type === "energy") window.__aside.push(...pile.splice(i, 1));
+          deck.unshift(window.__aside.pop()); layoutHand();`);
+        for (let round = 0; round < 3; round++) {
+          const total = w.eval(PLAYER_TOTAL);
+          w.eval("openDiscardPhase(); for (const c of hand.filter(c => c.type === 'combat')) toggleDiscardSelection(c); confirmDiscardPhase();");
+          await until(w, READY, 30000);
+          eq(w.eval("hand.filter(c => c.type === 'energy').length"), 1, `seed ${seed} round ${round + 1}: the energy card was dealt`);
+          eq(w.eval("hand.length"), 7, "hand refilled to 7"); eq(w.eval(PLAYER_TOTAL), total, "cards conserved");
+          // Keep the energy card out of the next draw's reach again by discarding it too.
+          w.eval("const e = hand.find(c => c.type === 'energy'); hand.splice(hand.indexOf(e), 1); deck.unshift(e); layoutHand();");
+        }
+        frame.remove();
+      }
+    });
+
     // ---------------------------------------------------------------
     async function runAll() {
       const pre = document.getElementById("results");
