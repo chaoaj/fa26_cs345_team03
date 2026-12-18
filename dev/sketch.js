@@ -205,6 +205,7 @@ function draw() {
   }
 
   SettingsScreen.draw();
+  updateMenuKeyboardControls();
 }
 
 // =====================================================

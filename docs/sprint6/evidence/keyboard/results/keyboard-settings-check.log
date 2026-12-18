@@ -1,0 +1,24 @@
+Profile state: {
+  gameState: 'mainMenu',
+  creatingProfile: false,
+  selectedProfile: 'KeyboardQA'
+}
+PASS: Profile created and main menu ready
+PASS: Main menu registers all three sliders
+PASS: Main menu music adjustment
+PASS: Main menu Tab and Space activation
+PASS: Main menu brightness adjustment
+PASS: Main menu sound effects adjustment
+PASS: Main menu Restore Defaults activation
+PASS: Main menu Escape closes settings
+PASS: Combat registers all three sliders
+PASS: Combat music adjustment
+PASS: Combat Tab and Space activation
+PASS: Combat brightness adjustment
+PASS: Combat sound effects adjustment
+PASS: Combat Restore Defaults activation
+PASS: Combat state preserved during settings
+PASS: Keyboard closes combat settings
+PASS: Zero uncaught JavaScript errors
+
+ALL SETTINGS KEYBOARD CHECKS PASSED

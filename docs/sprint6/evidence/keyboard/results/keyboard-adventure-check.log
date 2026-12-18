@@ -1,0 +1,12 @@
+PASS: Keyboard opens territory selection
+PASS: Only unlocked territories registered
+PASS: Keyboard selects unlocked territory
+PASS: Only available path nodes registered
+PASS: Keyboard opens event offer
+PASS: Returning preserves the original offer
+PASS: Keyboard opens adventure settings
+PASS: Escape closes adventure settings
+PASS: Leaving and resuming preserves run
+PASS: Zero uncaught JavaScript errors
+
+ALL ADVENTURE KEYBOARD CHECKS PASSED

@@ -1,0 +1,71 @@
+PASS: Test profile created
+PASS: Wolf class selected
+
+========== ACHIEVEMENTS ==========
+Achievement controls: 11
+PASS: Keyboard switches achievement category
+PASS: Achievement next page
+PASS: Achievement previous page
+
+========== DECK BUILDER ==========
+Deck builder controls: 35
+PASS: Locked card cannot be added
+PASS: Keyboard removes card
+Restoration diagnostic: {
+  expected: {
+    id: 'deck_1797556238806_ngmnqf',
+    name: 'Wolf Starter',
+    classId: 'wolf',
+    cards: [
+      'basicEnergy',       'basicEnergy',      'basicEnergy',
+      'basicEnergy',       'basicEnergy',      'coordinatedStrike',
+      'coordinatedStrike', 'doubleEnergy',     'doubleEnergy',
+      'doubleEnergy',      'doubleEnergy',     'doubleEnergy',
+      'fangStrike',        'fangStrike',       'fangStrike',
+      'fierceEnergy',      'fierceEnergy',     'flankingAttack',
+      'flankingAttack',    'huntingGrounds',   'huntingGrounds',
+      'packBond',          'packBond',         'packFormation',
+      'packFormation',     'protectiveEnergy', 'rallyingHowl',
+      'rallyingHowl',      'recoveryEnergy',   'recoveryEnergy',
+      'recoveryEnergy',    'savageClaw',       'savageClaw',
+      'swiftFang',         'swiftFang',        'swiftFang',
+      'vitalEnergy',       'vitalEnergy',      'vitalEnergy',
+      'vitalEnergy'
+    ],
+    createdAt: '2026-12-18T01:10:38.806Z'
+  },
+  actual: {
+    id: 'deck_1797556238806_ngmnqf',
+    name: 'Wolf Starter',
+    classId: 'wolf',
+    cards: [
+      'basicEnergy',       'basicEnergy',      'basicEnergy',
+      'basicEnergy',       'basicEnergy',      'coordinatedStrike',
+      'coordinatedStrike', 'doubleEnergy',     'doubleEnergy',
+      'doubleEnergy',      'doubleEnergy',     'doubleEnergy',
+      'fangStrike',        'fangStrike',       'fangStrike',
+      'fierceEnergy',      'fierceEnergy',     'flankingAttack',
+      'flankingAttack',    'huntingGrounds',   'huntingGrounds',
+      'packBond',          'packBond',         'packFormation',
+      'packFormation',     'protectiveEnergy', 'rallyingHowl',
+      'rallyingHowl',      'recoveryEnergy',   'recoveryEnergy',
+      'recoveryEnergy',    'savageClaw',       'savageClaw',
+      'swiftFang',         'swiftFang',        'swiftFang',
+      'vitalEnergy',       'vitalEnergy',      'vitalEnergy',
+      'vitalEnergy'
+    ],
+    createdAt: '2026-12-18T01:10:38.806Z'
+  }
+}
+PASS: Keyboard restores removed card
+PASS: Energy collection filter
+PASS: Combat collection filter
+PASS: Current deck scrolls down
+PASS: Current deck scrolls up
+PASS: Brief Enter press cannot delete deck
+PASS: Early release prevents deletion
+PASS: Keyboard cancels deck deletion
+
+========== RUNTIME SUMMARY ==========
+Unique browser errors: 0
+PASS: Both screens register keyboard controls

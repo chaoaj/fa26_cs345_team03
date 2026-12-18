@@ -1,0 +1,17 @@
+PASS: Enter opens profile selection
+PASS: Three profile slots and Back registered
+PASS: Native Tab navigation
+PASS: Arrow key navigation
+PASS: WASD navigation
+PASS: Number key navigation
+PASS: Forward and reverse Tab navigation
+PASS: Profile creation modal takes priority
+PASS: Profile text entry preserved
+PASS: All seven main menu controls registered
+PASS: Keyboard opens class selection
+PASS: Keyboard selects Wolf class
+PASS: Keyboard dismisses class story
+PASS: Keyboard confirms and saves class
+PASS: Zero uncaught JavaScript errors
+
+ALL KEYBOARD NAVIGATION CHECKS PASSED

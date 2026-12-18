@@ -206,6 +206,11 @@ const CombatSettings = (() => {
 
   return {
     getAdventureHandoff,
+    isPauseRequested: () => requested,
+    requestKeyboardOpen: () => {
+      if (!requested) SoundEffects.button();
+      requestOpen();
+    },
     drawButton,
     drawPaused,
     update,

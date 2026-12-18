@@ -1,0 +1,26 @@
+PASS: Startup reaches profile selection using keyboard
+PASS: Profile creation restores keyboard focus
+PASS: Class selection receives automatic focus
+PASS: Class story receives automatic focus
+PASS: Closing story restores selected class
+PASS: Main menu restores previous selection
+PASS: Achievements receives automatic focus
+PASS: Achievement category change preserves focus
+PASS: Achievement pagination retains keyboard access
+PASS: Achievements returns focus to main menu
+PASS: Deck builder receives automatic focus
+PASS: Deletion confirmation defaults to Cancel
+PASS: Cancel restores previous deck builder focus
+PASS: Deck builder returns focus to main menu
+PASS: Moving focus away interrupts deletion
+PASS: Releasing Space early preserves deck
+PASS: Deletion cannot occur before hold threshold
+PASS: Sustained keyboard hold deletes test deck
+PASS: Starter deck replacement remains intact
+PASS: Keyboard focus restored after deletion
+
+========== FINAL RESULTS ==========
+Functional checks passed: 20
+Uncaught JavaScript errors: 0
+Programmatic focus calls: 0
+Mouse interactions: 0

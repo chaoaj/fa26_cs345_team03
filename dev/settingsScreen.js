@@ -54,6 +54,9 @@ const SettingsScreen = (() => {
     dangerHover = 0;
     adventureOptions = null;
     opened = false;
+    if (typeof KeyboardNavigation !== "undefined") {
+      KeyboardNavigation.clear();
+    }
     activeSlider = null;
   }
 
@@ -301,6 +304,8 @@ const SettingsScreen = (() => {
 
     drawConfirmation();
 
+    updateKeyboardControls();
+
     pop();
 
     // Preserve the selected class's magical butterfly cursor.
@@ -315,6 +320,130 @@ const SettingsScreen = (() => {
     } else {
       cursor(ARROW);
     }
+  }
+
+  function updateKeyboardControls() {
+    if (typeof KeyboardNavigation === "undefined") return;
+    if (!opened) return;
+
+    const items = [];
+
+    function add(id, label, x, y, w, h, activate) {
+      items.push({
+        id, label, x, y, w, h, activate
+      });
+    }
+
+    function soundAction(action) {
+      return () => {
+        SoundEffects.button();
+        action();
+      };
+    }
+
+    if (confirmation) {
+      add(
+        "settings-cancel", "Cancel",
+        290, 390, 200, 48,
+        soundAction(cancelConfirmation)
+      );
+
+      add(
+        "settings-confirm",
+        confirmation === "restart"
+          ? "Confirm Restart Path"
+          : "Confirm End Adventure",
+        510, 390, 200, 48,
+        () => {
+          const action = adventureOptions?.[confirmation];
+
+          if (typeof action === "function") {
+            SoundEffects.button();
+            close();
+            action();
+          }
+        }
+      );
+
+      KeyboardNavigation.update(
+        "settings-confirmation", items
+      );
+
+      return;
+    }
+
+    sliders.forEach((slider, index) => {
+      items.push({
+        id: "settings-slider-" + index,
+        label: slider.label,
+        type: "range",
+        x: 290,
+        y: slider.y - 15,
+        w: 420,
+        h: 30,
+        min: slider.min,
+        max: slider.max,
+        get: slider.get,
+        set: slider.set
+      });
+
+      if (index === 0) {
+        add(
+          "settings-music-mute",
+          "Toggle music mute",
+          290, 225, 420, 34,
+          soundAction(() =>
+            MusicManager.setMuted(!MusicManager.isMuted())
+          )
+        );
+      }
+
+      if (index === 1) {
+        add(
+          "settings-effects-mute",
+          "Toggle sound effects mute",
+          290, 325, 420, 34,
+          soundAction(() =>
+            SoundManager.setMuted(!SoundManager.isMuted())
+          )
+        );
+      }
+    });
+
+    add(
+      "settings-defaults", "Restore Defaults",
+      290, adventureOptions ? 440 : 465,
+      420, adventureOptions ? 36 : 42,
+      soundAction(() => SettingsManager.restoreDefaults())
+    );
+
+    if (adventureOptions) {
+      if (adventureOptions.restart) {
+        add(
+          "settings-restart", "Restart Path",
+          290, 490, 200, 40,
+          soundAction(() => requestConfirmation("restart"))
+        );
+      }
+
+      add(
+        "settings-end", "End Adventure",
+        adventureOptions.restart ? 510 : 290,
+        490, adventureOptions.restart ? 200 : 420, 40,
+        soundAction(() => requestConfirmation("end"))
+      );
+    }
+
+    add(
+      "settings-back",
+      adventureOptions ? "Resume Adventure" : "Back",
+      290, adventureOptions ? 545 : 520,
+      420, 42,
+      soundAction(close)
+    );
+
+    KeyboardNavigation.update("settings", items);
+    KeyboardNavigation.drawFocus();
   }
 
   function updateSlider(slider) {

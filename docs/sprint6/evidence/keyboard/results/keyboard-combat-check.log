@@ -1,0 +1,29 @@
+PASS: Keyboard advances tutorial
+PASS: All seven hand cards registered
+PASS: Number key selects correct hand card
+PASS: Keyboard moves combat card into arena
+PASS: Unaffordable attack blocked
+PASS: Keyboard generates Energy
+PASS: Keyboard attack damages enemy
+PASS: Correct Energy cost deducted
+PASS: Keyboard opens discard phase
+Discard diagnostic: {
+  phase: 'playerDiscard',
+  busy: false,
+  selected: 1,
+  focused: '1. Basic Energy, Keep card',
+  handSize: 5,
+  forced: false,
+  settingsOpen: false
+}
+PASS: Space selects card for discard
+PASS: Space deselects card
+PASS: Keyboard cancels discard phase
+PASS: Keyboard confirms discard
+PASS: Enemy turn completes and player regains control
+PASS: Keyboard opens combat settings
+PASS: Escape resumes combat
+PASS: Accelerated simulation excludes keyboard controls
+PASS: Zero uncaught JavaScript errors
+
+ALL COMBAT KEYBOARD CHECKS PASSED

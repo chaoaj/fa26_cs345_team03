@@ -3011,7 +3011,13 @@ function dbDeleteHoldProgress() {
   if (!dbDeleteModalOpen) return 0;
 
   const x = 520, y = 397, w = 175, h = 43;
-  const holding = mouseIsPressed && dbHit(x, y, w, h);
+  const keyboardHolding =
+    typeof KeyboardNavigation !== "undefined" &&
+    KeyboardNavigation.isHolding("deck-delete-confirm");
+
+  const holding =
+    (mouseIsPressed && dbHit(x, y, w, h)) ||
+    keyboardHolding;
 
   if (!holding) {
     dbDeleteHoldStartedAt = null;

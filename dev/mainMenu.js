@@ -327,10 +327,18 @@ function mmMousePressed() {
       continue;
     }
 
+    return mmActivateButton(i);
+  }
+
+  return false;
+}
+
+
+function mmActivateButton(index) {
+  if (!MM_BUTTONS[index]) return false;
     playButtonSound();
 
-    const item =
-      MM_BUTTONS[i];
+    const item = MM_BUTTONS[index];
 
     if (item.link) {
       const profile = selectedProfile ? "&profile=" + selectedProfile.id : "";
@@ -381,7 +389,4 @@ function mmMousePressed() {
     gameState = item.state;
 
     return false;
-  }
-
-  return false;
 }

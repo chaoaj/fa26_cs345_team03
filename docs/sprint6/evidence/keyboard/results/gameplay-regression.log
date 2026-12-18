@@ -1,0 +1,83 @@
+
+========== Achievements ==========
+Status: PASS
+Summary: 72 / 72 tests passed
+Duration: 0.037s
+JavaScript errors: 0
+Console errors: 2
+Failed requests: 0
+
+========== Adventure ==========
+Status: PASS
+Summary: PASS: 53 adventure tests
+Duration: 1.42s
+JavaScript errors: 0
+Console errors: 1
+Failed requests: 52
+
+========== Boss AI ==========
+Status: PASS
+Summary: PASS: 44 boss AI tests
+Duration: 7.406s
+JavaScript errors: 0
+Console errors: 15
+Failed requests: 229
+
+========== Card Damage ==========
+Status: PASS
+Summary: PASS: player and boss damage cards reduced Sanity
+Duration: 0.031s
+JavaScript errors: 0
+Console errors: 0
+Failed requests: 0
+
+========== Combat Interface ==========
+Status: PASS
+Summary: PASS: 18 combat interface tests
+Duration: 30.076s
+JavaScript errors: 0
+Console errors: 9
+Failed requests: 0
+
+========== Combat Lifecycle ==========
+Status: PASS
+Summary: PASS: 31 combat lifecycle tests
+Duration: 137.934s
+JavaScript errors: 0
+Console errors: 33
+Failed requests: 107
+
+========== Settings Regression ==========
+Status: PASS
+Summary: PASS: 13 settings regression tests
+Duration: 0.032s
+JavaScript errors: 0
+Console errors: 1
+Failed requests: 0
+
+========== Class Integration ==========
+Status: PASS
+Summary: 28 passed | 0 failed | 28 total
+Duration: 681.948s
+JavaScript errors: 0
+Console errors: 28
+Failed requests: 0
+
+========== FINAL RESULTS ==========
+┌─────────┬───────────────────────┬────────┬─────────────────────────────────────────────────────┬─────────┐
+│ (index) │ Suite                 │ Status │ Summary                                             │ Seconds │
+├─────────┼───────────────────────┼────────┼─────────────────────────────────────────────────────┼─────────┤
+│ 0       │ 'Achievements'        │ 'PASS' │ '72 / 72 tests passed'                              │ 0.037   │
+│ 1       │ 'Adventure'           │ 'PASS' │ 'PASS: 53 adventure tests'                          │ 1.42    │
+│ 2       │ 'Boss AI'             │ 'PASS' │ 'PASS: 44 boss AI tests'                            │ 7.406   │
+│ 3       │ 'Card Damage'         │ 'PASS' │ 'PASS: player and boss damage cards reduced Sanity' │ 0.031   │
+│ 4       │ 'Combat Interface'    │ 'PASS' │ 'PASS: 18 combat interface tests'                   │ 30.076  │
+│ 5       │ 'Combat Lifecycle'    │ 'PASS' │ 'PASS: 31 combat lifecycle tests'                   │ 137.934 │
+│ 6       │ 'Settings Regression' │ 'PASS' │ 'PASS: 13 settings regression tests'                │ 0.032   │
+│ 7       │ 'Class Integration'   │ 'PASS' │ '28 passed | 0 failed | 28 total'                   │ 681.948 │
+└─────────┴───────────────────────┴────────┴─────────────────────────────────────────────────────┴─────────┘
+PASS: 8
+FAIL: 0
+BLOCKED: 0
+
+Saved: regression-results.json

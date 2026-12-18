@@ -344,6 +344,105 @@ const AchievementScreen = (() => {
     drawMagicCursor();
   }
 
+  function updateKeyboardControls() {
+    const items = [];
+
+    function add(id, label, x, y, w, h, activate) {
+      items.push({
+        id, label, x, y, w, h, activate
+      });
+    }
+
+    add(
+      "achievement-back", "Back",
+      30, 25, 100, 38,
+      () => {
+        playButtonSound();
+        close();
+      }
+    );
+
+    categories.forEach((tab, index) => {
+      const completed = AchievementManager.getCompletedCount(
+        selectedProfile, tab.id
+      );
+
+      const total = AchievementCatalog.getCategory(
+        tab.id
+      ).length;
+
+      add(
+        "achievement-category-" + tab.id,
+        tab.name + ", " + completed + " of " + total +
+        " completed" +
+        (category === tab.id ? ", selected" : ""),
+        55 + index * 180, 108, 170, 43,
+        () => {
+          category = tab.id;
+          page = 0;
+          playButtonSound();
+        }
+      );
+    });
+
+    entries()
+      .slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE)
+      .forEach((entry, index) => {
+        const completed = AchievementCatalog.isCompleted(
+          selectedProfile, entry.id
+        );
+
+        const progress = AchievementManager.getProgress(
+          selectedProfile, entry.id
+        );
+
+        const card = rewardCard(entry);
+
+        add(
+          "achievement-entry-" + entry.id,
+          entry.name + ", " +
+          (completed ? "Completed" : "Locked") +
+          ", " + entry.requirement +
+          ", Progress " +
+          Math.min(progress, entry.target) +
+          " of " + entry.target +
+          (card ? ", Reward: " + card.name : ""),
+          55, 176 + index * 99, 890, 90,
+          undefined
+        );
+
+        items[items.length - 1].type = "info";
+      });
+
+    if (page > 0) {
+      add(
+        "achievement-previous", "Previous Page",
+        290, 590, 130, 35,
+        () => {
+          if (page > 0) {
+            page--;
+            playButtonSound();
+          }
+        }
+      );
+    }
+
+    if (page < pageCount() - 1) {
+      add(
+        "achievement-next", "Next Page",
+        580, 590, 130, 35,
+        () => {
+          if (page < pageCount() - 1) {
+            page++;
+            playButtonSound();
+          }
+        }
+      );
+    }
+
+    KeyboardNavigation.update("achievements", items);
+  }
+
   function mousePressed() {
     if (hit(30, 25, 100, 38)) {
       playButtonSound();
@@ -376,6 +475,7 @@ const AchievementScreen = (() => {
     open,
     close,
     draw,
-    mousePressed
+    mousePressed,
+    updateKeyboardControls
   });
 })();

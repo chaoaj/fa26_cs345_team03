@@ -1245,6 +1245,11 @@ function draw() {
   CombatSettings.drawButton();
   CombatSettings.update();
 
+  if (typeof updateCombatKeyboardControls === "function" &&
+      !SIMULATION_MODE) {
+    updateCombatKeyboardControls();
+  }
+
   if (CombatSettings.drawPaused()) return;
 
   if (!aimingCard) {
