@@ -41,6 +41,10 @@ function corruptedBirdDealDamage(target, amount) {
 function corruptedBirdCombatDamage(boss, target, amount) {
   const bonus = boss.nextCombatDamageBonus ?? 0;
 
+  recordSharedCombatMetric(
+    boss, "birdDamageBonusConsumed", bonus
+  );
+
   boss.nextCombatDamageBonus = 0;
 
   return corruptedBirdDealDamage(
@@ -55,7 +59,19 @@ function corruptedBirdCombatDamage(boss, target, amount) {
 // ==================================================
 
 function corruptedBirdActivateFlight(boss) {
-  if (boss.greed) return false;
+  if (boss.greed) {
+    recordSharedCombatMetric(
+      boss, "flightBlockedByGreed", 1
+    );
+
+    return false;
+  }
+
+  recordSharedCombatMetric(
+    boss,
+    boss.flight ? "flightRefreshes" : "flightActivations",
+    1
+  );
 
   boss.flight = true;
   boss.flightTurns = 1;
@@ -65,6 +81,12 @@ function corruptedBirdActivateFlight(boss) {
 
 
 function corruptedBirdRemoveFlight(boss) {
+  if (boss.flight) {
+    recordSharedCombatMetric(
+      boss, "flightRemovals", 1
+    );
+  }
+
   boss.flight = false;
   boss.flightTurns = 0;
 }
@@ -96,12 +118,24 @@ function resolveCorruptedBirdFlight(boss) {
 // ==================================================
 
 function corruptedBirdApplyGreed(boss) {
+  recordSharedCombatMetric(
+    boss,
+    boss.greed ? "greedRefreshes" : "greedActivations",
+    1
+  );
+
   boss.greed = true;
   boss.greedTurns = 1;
 }
 
 
 function corruptedBirdRemoveGreed(boss) {
+  if (boss.greed) {
+    recordSharedCombatMetric(
+      boss, "greedRemovals", 1
+    );
+  }
+
   boss.greed = false;
   boss.greedTurns = 0;
 }
@@ -134,10 +168,33 @@ function resolveCorruptedBirdGreed(boss) {
 
 function corruptedBirdHealAndFly(boss, amount) {
 
+  recordSharedCombatMetric(
+    boss, "birdHealingAttempts", 1
+  );
+
   // Greed prevents both healing and Flight.
-  if (boss.greed) return 0;
+  if (boss.greed) {
+    recordSharedCombatMetric(
+      boss, "birdHealingBlockedByGreed", 1
+    );
+
+    recordSharedCombatMetric(
+      boss, "flightBlockedByGreed", 1
+    );
+
+    recordSharedCombatMetric(
+      boss, "birdBaseHealingBlockedByGreed",
+      Math.max(0, amount)
+    );
+
+    return 0;
+  }
 
   const bonus = boss.nextCombatHealingBonus ?? 0;
+
+  recordSharedCombatMetric(
+    boss, "birdHealingBonusConsumed", bonus
+  );
 
   boss.nextCombatHealingBonus = 0;
 
@@ -150,14 +207,33 @@ function corruptedBirdHealAndFly(boss, amount) {
   healing *= boss.healingReductionMultiplier ?? 1;
   healing = Math.max(0, Math.floor(healing));
 
+  recordSharedCombatMetric(
+    boss, "birdHealingRequested", healing
+  );
+
   // Withering prevents ordinary healing.
   if (!corruptedBirdCanHeal(boss)) {
+    recordSharedCombatMetric(
+      boss, "birdHealingBlockedByWithering", healing
+    );
+
     healing = 0;
   }
 
   boss.sanity = Math.min(
     maxSanity,
     previousSanity + healing
+  );
+
+  const actualHealing = boss.sanity - previousSanity;
+
+  recordSharedCombatMetric(
+    boss, "birdHealingReceived", actualHealing
+  );
+
+  recordSharedCombatMetric(
+    boss, "birdOverhealing",
+    Math.max(0, healing - actualHealing)
   );
 
   corruptedBirdActivateFlight(boss);
@@ -279,6 +355,10 @@ function corruptedBirdFeatheredEnergy(boss, target) {
 
   boss.nextCombatDamageBonus =
     (boss.nextCombatDamageBonus ?? 0) + 2;
+
+  recordSharedCombatMetric(
+    boss, "birdDamageBonusGenerated", 2
+  );
 }
 
 
@@ -287,6 +367,10 @@ function corruptedBirdSwiftEnergy(boss, target) {
 
   boss.nextCombatDamageBonus =
     (boss.nextCombatDamageBonus ?? 0) + 4;
+
+  recordSharedCombatMetric(
+    boss, "birdDamageBonusGenerated", 4
+  );
 }
 
 
@@ -295,6 +379,10 @@ function corruptedBirdSoaringEssence(boss, target) {
 
   boss.nextCombatHealingBonus =
     (boss.nextCombatHealingBonus ?? 0) + 5;
+
+  recordSharedCombatMetric(
+    boss, "birdHealingBonusGenerated", 5
+  );
 }
 
 
@@ -303,6 +391,10 @@ function corruptedBirdWindborneSpirit(boss, target) {
 
   boss.nextCombatHealingBonus =
     (boss.nextCombatHealingBonus ?? 0) + 10;
+
+  recordSharedCombatMetric(
+    boss, "birdHealingBonusGenerated", 10
+  );
 }
 
 
@@ -325,6 +417,16 @@ const CorruptedBirdEnergyAbilities = {
 // ==================================================
 
 function resetCorruptedBirdTurnEffects(boss) {
+  recordSharedCombatMetric(
+    boss, "birdDamageBonusExpired",
+    boss.nextCombatDamageBonus ?? 0
+  );
+
+  recordSharedCombatMetric(
+    boss, "birdHealingBonusExpired",
+    boss.nextCombatHealingBonus ?? 0
+  );
+
   boss.nextCombatDamageBonus = 0;
   boss.nextCombatHealingBonus = 0;
 }

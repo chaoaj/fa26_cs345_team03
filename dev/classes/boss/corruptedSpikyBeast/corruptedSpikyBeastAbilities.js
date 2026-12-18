@@ -28,6 +28,29 @@ function corruptedSpikyBeastDealDamage(target, amount) {
 
   damage = Math.max(0, Math.floor(damage));
 
+  if ((target.corruption ?? 0) > 0) {
+    const withoutCorruption = Math.max(
+      0,
+      Math.floor(
+        Math.max(0, amount) *
+        corruptedIncomingScale(target) *
+        corruptedAdditiveScale(
+          1,
+          target.damageReductionMultiplier ?? 1
+        )
+      )
+    );
+
+    recordSharedCombatMetric(
+      target, "corruptionDamageEvaluations", 1
+    );
+
+    recordSharedCombatMetric(
+      target, "corruptionPotentialBonusDamage",
+      Math.max(0, damage - withoutCorruption)
+    );
+  }
+
   const absorbed = Math.min(
     Math.max(0, target.armor ?? 0),
     damage
@@ -59,6 +82,14 @@ function corruptedSpikyBeastGainSpikes(boss, amount) {
   boss.spikeAbsorptionRemaining =
     (boss.spikeAbsorptionRemaining ?? 0) + stacks;
 
+  recordSharedCombatMetric(
+    boss, "spikesGenerated", stacks
+  );
+
+  recordSharedCombatMetric(
+    boss, "spikeGenerationEvents", 1
+  );
+
   return stacks;
 }
 
@@ -78,13 +109,38 @@ function corruptedSpikyBeastAbsorbDamage(boss, amount) {
     (boss.spikeAbsorptionRemaining ?? 0) - absorbed
   );
 
+  recordSharedCombatMetric(
+    boss, "spikeIncomingDamage", damage
+  );
+
+  recordSharedCombatMetric(
+    boss, "spikeDamageAbsorbed", absorbed
+  );
+
+  if (absorbed > 0) {
+    recordSharedCombatMetric(
+      boss, "spikeAbsorptionEvents", 1
+    );
+  }
+
   return damage - absorbed;
 }
 
 
 // Call at the beginning of each opposing combat turn.
 function resetCorruptedSpikyBeastSpikes(boss) {
+  const previous = boss.spikeAbsorptionRemaining ?? 0;
+
   boss.spikeAbsorptionRemaining = boss.spikes ?? 0;
+
+  recordSharedCombatMetric(
+    boss, "spikeAbsorptionRefreshed",
+    Math.max(0, boss.spikeAbsorptionRemaining - previous)
+  );
+
+  recordSharedCombatMetric(
+    boss, "spikeRefreshEvents", 1
+  );
 }
 
 
@@ -94,6 +150,21 @@ function resetCorruptedSpikyBeastSpikes(boss) {
 
 function corruptedSpikyBeastConvertSpikes(boss) {
   const converted = boss.spikes ?? 0;
+
+  recordSharedCombatMetric(
+    boss, "spikesConverted", converted
+  );
+
+  recordSharedCombatMetric(
+    boss, "spikeCapacityLostToConversion",
+    boss.spikeAbsorptionRemaining ?? 0
+  );
+
+  if (converted > 0) {
+    recordSharedCombatMetric(
+      boss, "spikeConversionEvents", 1
+    );
+  }
 
   boss.corruptedSpikes =
     (boss.corruptedSpikes ?? 0) + converted;
@@ -109,6 +180,20 @@ function corruptedSpikyBeastConvertSpikes(boss) {
 // The transferred Corruption is permanent.
 function corruptedSpikyBeastTransferCorruption(boss, attacker) {
   const transferred = boss.corruptedSpikes ?? 0;
+
+  recordSharedCombatMetric(
+    boss, "corruptedSpikesTransferred", transferred
+  );
+
+  recordSharedCombatMetric(
+    attacker, "corruptionReceived", transferred
+  );
+
+  if (transferred > 0) {
+    recordSharedCombatMetric(
+      boss, "corruptionTransferEvents", 1
+    );
+  }
 
   attacker.corruption =
     (attacker.corruption ?? 0) + transferred;
@@ -126,6 +211,26 @@ function corruptedSpikyBeastTransferCorruption(boss, attacker) {
 // Call when a healing effect targets the opposing
 // character, even if that character has full Sanity.
 function corruptedSpikyBeastPurify(boss) {
+  recordSharedCombatMetric(
+    boss, "spikesPurified", boss.spikes ?? 0
+  );
+
+  recordSharedCombatMetric(
+    boss, "corruptedSpikesPurified",
+    boss.corruptedSpikes ?? 0
+  );
+
+  recordSharedCombatMetric(
+    boss, "spikeCapacityLostToPurification",
+    boss.spikeAbsorptionRemaining ?? 0
+  );
+
+  if ((boss.spikes ?? 0) + (boss.corruptedSpikes ?? 0) > 0) {
+    recordSharedCombatMetric(
+      boss, "spikePurificationEvents", 1
+    );
+  }
+
   const removed =
     (boss.spikes ?? 0) +
     (boss.corruptedSpikes ?? 0);

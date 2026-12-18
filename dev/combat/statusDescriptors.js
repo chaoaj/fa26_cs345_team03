@@ -336,18 +336,34 @@ function getAdventureDescriptors(effects) {
     if (!parts) continue;
     const total = parts.reduce((sum, effect) => sum + effect.percentage, 0);
     if (total === 0) continue;
+    const bossOnly = parts.every(
+      effect => effect.source === "Boss encounter"
+    );
+
+    const hasBossEffect = parts.some(
+      effect => effect.source === "Boss encounter"
+    );
+
     const contributions = parts.map(effect =>
-      statusSigned(effect.percentage) + "%" + (effect.source ? " (" + effect.source + ")" : ""));
+      statusSigned(effect.percentage) + "%" +
+      (effect.name ? " (" + effect.name + ")" :
+        effect.source ? " (" + effect.source + ")" : "") +
+      (effect.source === "Boss encounter"
+        ? " [Boss encounter only]" : ""));
     list.push({
       owner: "player",
       id: "adventure:" + attribute,
       label: ADVENTURE_LABELS[attribute],
       value: statusSigned(total) + "%",
       category: "permanent",
-      duration: "Rest of this adventure",
-      source: "Adventure events",
+      duration: bossOnly ? "This boss encounter" :
+        hasBossEffect ? "Adventure and boss encounter" :
+        "Rest of this adventure",
+      source: bossOnly ? "Boss encounter" :
+        hasBossEffect ? "Adventure and boss modifiers" :
+        "Adventure events",
       description: ADVENTURE_LABELS[attribute] + " is " + (100 + total) + "% of normal. " +
-        "Contributions: " + contributions.join(", ") + ". Changes add together and last until the adventure ends.",
+        "Contributions: " + contributions.join(", ") + ". Changes add together. Boss-specific effects expire after the encounter; event effects expire when the adventure ends.",
       total,
       contributions
     });

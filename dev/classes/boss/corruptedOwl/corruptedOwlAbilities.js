@@ -21,6 +21,51 @@ function corruptedOwlDealDamage(boss, target, amount, ignoreArmor = false) {
   );
   damage = Math.max(0, Math.floor(damage));
   const absorbed = ignoreArmor ? 0 : Math.min(Math.max(0, target.armor ?? 0), damage);
+
+  if (typeof recordSharedCombatMetric === "function") {
+    const exhaustion = corruptedOwlGetExhaustion(boss);
+
+    const damageWithoutExhaustion = Math.max(
+      0,
+      Math.floor(
+        Math.max(0, amount) *
+        corruptedIncomingScale(target) *
+        corruptedAdditiveScale(
+          1,
+          boss.nextAttackMultiplier ?? 1,
+          target.damageReductionMultiplier ?? 1
+        )
+      )
+    );
+
+    recordSharedCombatMetric(
+      boss, "exhaustionDamageEvaluations", 1
+    );
+
+    recordSharedCombatMetric(
+      boss, "exhaustionEvaluated", exhaustion
+    );
+
+    recordSharedCombatMetric(
+      boss, "exhaustionDamageLost",
+      Math.max(0, damageWithoutExhaustion - damage)
+    );
+
+    if (boss.ignoreExhaustion && exhaustion > 0) {
+      recordSharedCombatMetric(
+        boss, "exhaustionBypassAttacks", 1
+      );
+    }
+
+    if (ignoreArmor) {
+      recordSharedCombatMetric(boss, "piercingAttacks", 1);
+
+      recordSharedCombatMetric(
+        boss, "potentialArmorBypassed",
+        Math.min(Math.max(0, target.armor ?? 0), damage)
+      );
+    }
+  }
   target.armor = Math.max(0, (target.armor ?? 0) - absorbed);
   target.sanity = Math.max(0, (target.sanity ?? 0) - (damage - absorbed));
   boss.ignoreExhaustion = false;
@@ -29,11 +74,30 @@ function corruptedOwlDealDamage(boss, target, amount, ignoreArmor = false) {
 }
 
 function corruptedOwlApplyExhaustion(boss, amount) {
+  const before = boss.pendingExhaustion ?? 0;
+
   boss.pendingExhaustion = Math.max(0, boss.pendingExhaustion ?? 0) + Math.max(0, Math.floor(amount));
+
+  if (typeof recordSharedCombatMetric === "function") {
+    recordSharedCombatMetric(
+      boss, "exhaustionGenerated",
+      boss.pendingExhaustion - before
+    );
+  }
 }
 
 function corruptedOwlModifyTemporaryExhaustion(boss, amount) {
   boss.temporaryExhaustion = (boss.temporaryExhaustion ?? 0) + amount;
+
+  if (typeof recordSharedCombatMetric === "function") {
+    recordSharedCombatMetric(
+      boss, "temporaryExhaustionAdded", Math.max(0, amount)
+    );
+
+    recordSharedCombatMetric(
+      boss, "temporaryExhaustionReduced", Math.max(0, -amount)
+    );
+  }
 }
 
 function corruptedOwlGainEnergy(boss, amount) {
@@ -225,7 +289,21 @@ function startCorruptedOwlTurn(boss) {
 function resolveCorruptedOwlExhaustion(boss) {
   const recovery = CORRUPTED_OWL_CLASS.combatRules.exhaustionRecoveryPerRound;
   // Recover existing Exhaustion before adding newly generated Exhaustion.
+  const exhaustionBefore = boss.exhaustion ?? 0;
+
   boss.exhaustion = Math.max(0, (boss.exhaustion ?? 0) - recovery);
+
+  if (typeof recordSharedCombatMetric === "function") {
+    recordSharedCombatMetric(
+      boss, "exhaustionRecovered",
+      exhaustionBefore - boss.exhaustion
+    );
+
+    recordSharedCombatMetric(
+      boss, "exhaustionTransferred",
+      Math.max(0, boss.pendingExhaustion ?? 0)
+    );
+  }
   boss.exhaustion += Math.max(0, boss.pendingExhaustion ?? 0);
   boss.pendingExhaustion = 0;
   boss.temporaryExhaustion = 0;

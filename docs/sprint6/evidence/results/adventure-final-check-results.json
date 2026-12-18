@@ -1,0 +1,226 @@
+{
+  "summary": "PASS: 53 adventure tests",
+  "details": "PASS  Every new profile starts with only Corrupted Bear, whatever its class\nPASS  Changing class never unlocks a territory\nPASS  Each boss victory unlocks exactly the next territory in order\nPASS  Repeating Corrupted Bear only unlocks Corrupted Owl\nPASS  Every boss victory awards its achievement\nPASS  Locked territories reject victories and direct selection\nPASS  Duplicate run IDs never duplicate a completion\nPASS  Profile progression is isolated\nPASS  Migration keeps decks and achievements and cannot skip ahead\nPASS  Seven territories with catalog-matching boss and minion identities\nPASS  Each path's minion uses its own portrait asset\nPASS  Every route reaches the boss with at most two event opportunities\nPASS  Every minion starts at 150 Sanity with each corruption level\nPASS  Fresh run: start node, no effects, deck snapshot\nPASS  Only connected unresolved children can be selected\nPASS  Minion launch passes identity and rolls corruption once\nPASS  Boss launch identifies the territory boss for all seven territories\nPASS  Category and outcome boundaries\nPASS  Inspecting and returning keeps the same offer and changes nothing\nPASS  Declining locks the deal and requires the minion\nPASS  Accepting resolves once and Continue advances exactly one node\nPASS  Fatal dangerous deal ends the run and keeps permanent progression\nPASS  Additive modifier arithmetic matches the issue table\nPASS  All seven bosses use calibrated preparation sanity\nPASS  Preparation rewards cannot be counted twice\nPASS  Declined events count as minion victories\nPASS  Uncompleted events grant no preparation reduction\nPASS  Boss class modifiers are isolated copies\nPASS  Attributes are independent\nPASS  Rounding down and flat bonuses after percentages\nPASS  Combat helpers apply adventure effects to the player only, once\nPASS  Minion victory advances one node; replayed results are rejected\nPASS  Mismatched encounter results cannot advance a run\nPASS  Combat loss ends the run without retry or completion credit\nPASS  Boss victory completes exactly one run and clears effects\nPASS  Main Menu from the path keeps the run; returning resumes it\nPASS  Fleeing a battle returns to the map with the run kept\nPASS  Only death ends the run\nPASS  Restart confirmation starts a fresh run in the same territory\nPASS  Defeating Corrupted Wolf routes to the final story victory\nPASS  Next Territory after a boss victory starts the following boss's path\nPASS  Restart and fresh entry start with no previous effects\nPASS  Any class can play an unlocked territory; one class completes all seven\nPASS  Minions start at 150 Sanity whatever the player's Sanity modifiers\nPASS  Forced RNG gives each minion multiplier; rendering and reopening never reroll\nPASS  Event screen shows category, exact terms, odds and the defeat warning\nPASS  Locked territories show their prerequisite on the selection screen\nPASS  A boss beaten in a past run is named on every later run\nPASS  Each attribute supports +25%, +50% and -25% outcomes\nPASS  Map and combat calculate identical effect totals\nPASS  Abandoning keeps earned unlocks and clears temporary effects\nPASS  Every path's minion portrait file loads\nPASS  Combat page: effective max Sanity, fresh combat state, 150 Sanity minion, prepared boss, calibrated modifiers, matching totals, tampering rejected",
+  "errors": [],
+  "consoleErrors": [
+    "Could not load equipped deck: Error: No player profile selected.\n    at getEquippedDeckStorageKey (http://127.0.0.1:8765/dev/deckBuilder/deckBuilder.js:48:11)\n    at getEquippedDeckMap (http://127.0.0.1:8765/dev/deckBuilder/deckBuilder.js:815:36)\n    at getEquippedDeckId (http://127.0.0.1:8765/dev/deckBuilder/deckBuilder.js:831:16)\n    at getEquippedDeck (http://127.0.0.1:8765/dev/deckBuilder/deckBuilder.js:906:5)\n    at getBattleDeck (http://127.0.0.1:8765/dev/combat/sketch.js:888:22)\n    at buildDeck (http://127.0.0.1:8765/dev/combat/sketch.js:905:22)\n    at startBattle (http://127.0.0.1:8765/dev/combat/sketch.js:708:3)\n    at setup (http://127.0.0.1:8765/dev/combat/sketch.js:264:5)\n    at _setup (https://cdn.jsdelivr.net/npm/p5@1.11.1/lib/p5.min.js:2:466512)\n    at _runIfPreloadsAreDone (https://cdn.jsdelivr.net/npm/p5@1.11.1/lib/p5.min.js:2:465565)"
+  ],
+  "failedRequests": [
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/maul.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/protective_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/thick_hide.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/fierce_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/boss-backgrounds/wolf-battle-background.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/claw.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/class/Corrupted_Bear_Class.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/basic_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/recovery_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/swipe.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/bite.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/bear_hug.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/vital_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/double_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/charge.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/class/Corrupted_Bear_Class.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/thick_hide.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/bear_hug.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/bite.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/maul.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/protective_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/fierce_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/minions/hollowclaw.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/swipe.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/claw.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/double_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/recovery_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/boss-backgrounds/wolf-battle-background.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/basic_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/boss-backgrounds/rabbit-battle-background.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/charge.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/vital_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/class/Corrupted_Bear_Class.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/double_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/basic_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/bear_hug.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/fierce_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/protective_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/thick_hide.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/swipe.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/recovery_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/energy/Basic/vital_energy.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/bite.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/boss-backgrounds/rabbit-battle-background.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/maul.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/claw.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/boss-backgrounds/spiky-beast-battle-background.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/boss-backgrounds/wolf-battle-background.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/boss-backgrounds/small-bird-battle-background.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/cards/bear/charge.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/index.html?profile=e2e-handoff",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/boss-backgrounds/small-bird-battle-background.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/boss-backgrounds/wolf-battle-background.png",
+      "error": "net::ERR_ABORTED"
+    },
+    {
+      "url": "http://127.0.0.1:8765/dev/assets/boss-backgrounds/rabbit-battle-background.png",
+      "error": "net::ERR_ABORTED"
+    }
+  ]
+}

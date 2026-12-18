@@ -13,6 +13,7 @@
   <h1 id="summary">Adventure Rule Tests</h1>
   <pre id="results"></pre>
   <script src="profiles.js"></script>
+  <script src="combat/adventureBalance.js"></script>
   <script src="pathing.js"></script>
   <script src="combat/adventureModifiers.js"></script>
   <script src="classes/bear/bearAbilities.js"></script>
@@ -311,8 +312,8 @@
         for (let v = 0; v < 1; v += 0.001) assert(pathRollOutcome("ordinary", v) !== "defeat", "ordinary never defeats");
         const ordinary = pathGenerateEvent(0, 0);
         const dangerous = pathGenerateEvent(0.5, 0.99);
-        assert(ordinary.buffMagnitude === 100 && ordinary.curseMagnitude === -25, "ordinary magnitudes");
-        assert(dangerous.buffMagnitude === 200 && dangerous.attribute === "armorGeneration", "dangerous magnitudes");
+        assert(ordinary.buffMagnitude === 25 && ordinary.curseMagnitude === -25, "ordinary magnitudes");
+        assert(dangerous.buffMagnitude === 50 && dangerous.attribute === "armorGeneration", "dangerous magnitudes");
       });
 
       test("Inspecting and returning keeps the same offer and changes nothing", () => {
@@ -351,7 +352,7 @@
         pathRun.eventOffers.moonwell = { ...pathGenerateEvent(0, 0), nodeId:"moonwell" };
         const accepted = pathAcceptEventOffer(0);
         assert(accepted && accepted.outcome === "buff", "buff");
-        assert(gameState === "pathEventResult" && pathEventResult.percentage === 100 &&
+        assert(gameState === "pathEventResult" && pathEventResult.percentage === 25 &&
           pathEventResult.attributeLabel === "Maximum Sanity", "result popup values");
         assert(pathAcceptEventOffer(0) === null, "double click ignored");
         assert(pathRun.effects.length === 1, "one effect");
@@ -383,14 +384,151 @@
       test("Additive modifier arithmetic matches the issue table", () => {
         const sanity = effects => applyAdventureAttribute(100, "maximumSanity", effects);
         const e = p => ({ attribute:"maximumSanity", percentage:p });
-        assert(sanity([e(100)]) === 200, "ordinary buff");
-        assert(sanity([e(200)]) === 300, "dangerous buff");
+        assert(sanity([e(25)]) === 125, "ordinary buff");
+        assert(sanity([e(50)]) === 150, "dangerous buff");
         assert(sanity([e(-25)]) === 75, "curse");
-        assert(sanity([e(100), e(100)]) === 300, "two ordinary");
-        assert(sanity([e(200), e(200)]) === 500, "two dangerous");
+        assert(sanity([e(25), e(25)]) === 150, "two ordinary");
+        assert(sanity([e(50), e(50)]) === 200, "two dangerous");
         assert(sanity([e(-25), e(-25)]) === 50, "two curses");
-        assert(sanity([e(100), e(-25)]) === 175, "ordinary + curse");
-        assert(sanity([e(200), e(-25)]) === 275, "dangerous + curse");
+        assert(sanity([e(25), e(-25)]) === 100, "ordinary + curse");
+        assert(sanity([e(50), e(-25)]) === 125, "dangerous + curse");
+      });
+
+
+      test("All seven bosses use calibrated preparation sanity", () => {
+        const expected = {
+          corruptedBear:650,
+          corruptedOwl:700,
+          corruptedDeer:400,
+          corruptedRabbit:350,
+          corruptedSpikyBeast:2000,
+          corruptedBird:1000,
+          corruptedWolf:1300
+        };
+
+        const accepted = {
+          status:"accepted",
+          resolved:true,
+          outcome:"buff"
+        };
+
+        const curse = {
+          ...accepted,
+          outcome:"curse"
+        };
+
+        const routes = [
+          {
+            completedNodeIds:["start"],
+            eventOffers:{},
+            remaining:100
+          },
+          {
+            completedNodeIds:[
+              "start", "forest-guard", "rootbound-scouts"
+            ],
+            eventOffers:{},
+            remaining:70
+          },
+          {
+            completedNodeIds:[
+              "start", "forest-guard", "old-shrine"
+            ],
+            eventOffers:{"old-shrine":accepted},
+            remaining:65
+          },
+          {
+            completedNodeIds:[
+              "start", "moonwell", "withered-grove"
+            ],
+            eventOffers:{
+              moonwell:accepted,
+              "withered-grove":curse
+            },
+            remaining:60
+          }
+        ];
+
+        for (const [bossId, base] of Object.entries(expected)) {
+          assert(getBossBalance(bossId).baseSanity === base,
+            bossId + " base sanity");
+
+          for (const route of routes) {
+            assert(
+              getPreparedBossSanity(bossId, route) ===
+                Math.round(base * route.remaining / 100),
+              bossId + " preparation " + route.remaining
+            );
+          }
+        }
+      });
+
+      test("Preparation rewards cannot be counted twice", () => {
+        const run = {
+          completedNodeIds:[
+            "start", "forest-guard", "forest-guard",
+            "old-shrine", "old-shrine"
+          ],
+          eventOffers:{
+            "old-shrine":{
+              status:"accepted",
+              resolved:true,
+              outcome:"buff"
+            }
+          }
+        };
+
+        assert(getBossPreparationReduction(run) === 35,
+          "duplicate nodes ignored");
+      });
+
+      test("Declined events count as minion victories", () => {
+        const run = {
+          completedNodeIds:[
+            "start", "moonwell", "withered-grove"
+          ],
+          eventOffers:{
+            moonwell:{status:"declined"},
+            "withered-grove":{status:"declined"}
+          }
+        };
+
+        assert(getBossPreparationReduction(run) === 30,
+          "two declined events count as two minions");
+      });
+
+      test("Uncompleted events grant no preparation reduction", () => {
+        const run = {
+          completedNodeIds:["start"],
+          eventOffers:{
+            moonwell:{
+              status:"accepted",
+              resolved:true,
+              outcome:"buff"
+            }
+          }
+        };
+
+        assert(getBossPreparationReduction(run) === 0,
+          "only completed encounters grant reductions");
+      });
+
+      test("Boss class modifiers are isolated copies", () => {
+        const first = getBossClassModifier(
+          "corruptedBear", "bear"
+        );
+
+        assert(first && first.percentage === 10,
+          "configured Bear blessing");
+
+        first.percentage = 999;
+
+        assert(
+          getBossClassModifier(
+            "corruptedBear", "bear"
+          ).percentage === 10,
+          "configuration remains unchanged"
+        );
       });
 
       test("Attributes are independent", () => {
@@ -683,7 +821,7 @@
           drawnText.length = 0;
           pathDrawEncounter();
           const all = drawnText.join("\n");
-          const magnitude = label.startsWith("Ordinary") ? 100 : 200;
+          const magnitude = label.startsWith("Ordinary") ? 25 : 50;
           assert(all.includes(label), label + " shown");
           assert(all.includes(`+${magnitude}% or -25% Outgoing Damage`), "attribute and magnitudes shown");
           assert(all.includes(warning ? "35% chance: -25%" : "40% chance: -25%") && all.includes("60% chance"), "odds shown");
@@ -727,10 +865,10 @@
         assert(pathBossDisplayName(PATH_BOSS_ROUTES[1]) === "???", "unbeaten bosses stay hidden");
       });
 
-      test("Each attribute supports +100%, +200% and -25% outcomes", () => {
+      test("Each attribute supports +25%, +50% and -25% outcomes", () => {
         PATH_ATTRIBUTES.forEach((attribute, index) => {
           const attributeRoll = (index + 0.5) / PATH_ATTRIBUTES.length;
-          for (const [categoryRoll, outcomeRoll, expected] of [[0, 0, 100], [0.5, 0, 200], [0, 0.7, -25], [0.5, 0.7, -25]]) {
+          for (const [categoryRoll, outcomeRoll, expected] of [[0, 0, 25], [0.5, 0, 50], [0, 0.7, -25], [0.5, 0.7, -25]]) {
             startRun(makeProfile("attr-" + attribute + expected + categoryRoll));
             pathSelectNode("moonwell");
             pathRun.eventOffers.moonwell = { ...pathGenerateEvent(categoryRoll, attributeRoll), nodeId:"moonwell" };
@@ -833,7 +971,7 @@
     const combatReady = w => w.eval("typeof enemy !== 'undefined' && !!enemy && !!player");
 
     async function combatHandoffCheck() {
-      const name = "Combat page: effective max Sanity, fresh combat state, 150 Sanity minion, unscaled boss, matching totals, tampering rejected";
+      const name = "Combat page: effective max Sanity, fresh combat state, 150 Sanity minion, prepared boss, calibrated modifiers, matching totals, tampering rejected";
       const backup = localStorage.getItem(PROFILE_STORAGE_KEY);
       try {
         const baseline = await loadFrame("combat/combat_testing.html?boss=corruptedBear&seed=1", combatReady);
@@ -870,16 +1008,36 @@
         assert(JSON.stringify(m.totals) === JSON.stringify(pathGetEffectTotals()), "combat totals match the map");
         assert(m.deckId === "e2e-deck", "run deck snapshot used");
 
-        // Boss: the player's modifiers never change the boss's Sanity.
+        // Boss: preparation reduces boss Sanity; class modifiers affect the player.
         pathRun.currentNodeId = "old-shrine";
         pathRun.completedNodeIds.push("forest-guard", "old-shrine");
         navigations.length = 0;
         assert(pathSelectNode("forest-boss"), "boss launches");
         const bossFrame = await loadFrame(navigations[0], combatReady);
-        const b = JSON.parse(bossFrame.contentWindow.eval("JSON.stringify({ max:player.maxSanity, enemyMax:enemy.maxSanity, boss:activeBoss && activeBoss.id })"));
+        const b = JSON.parse(bossFrame.contentWindow.eval("JSON.stringify({ max:player.maxSanity, sanity:player.sanity, enemyMax:enemy.maxSanity, enemySanity:enemy.sanity, boss:activeBoss && activeBoss.id, damageScale:player.bossIncomingDamageScale, effects:pathAdventureEffects, totals:getPathAdventureEffectTotals() })"));
         bossFrame.remove();
-        assert(b.max === 300 && b.boss === "corruptedBear", "boss fight keeps adventure Sanity");
-        assert(b.enemyMax === bossBaseSanity, `boss Sanity unchanged (${b.enemyMax} vs ${bossBaseSanity})`);
+        assert(b.max === 310 && b.sanity === 310 &&
+          b.boss === "corruptedBear",
+          `boss encounter starts at 310 player Sanity (got ${b.sanity}/${b.max})`);
+        assert(bossBaseSanity === 500,
+          "standalone boss baseline preserved");
+
+        assert(b.enemyMax === 455 && b.enemySanity === 455,
+          `prepared boss starts at 455 Sanity (got ${b.enemySanity}/${b.enemyMax})`);
+
+        assert(b.damageScale === 1,
+          "Bear boss damage multiplier");
+
+        assert(b.effects.length === 3 &&
+          b.effects.filter(e => e.source === "Boss encounter").length === 1,
+          "exactly one encounter-only modifier");
+
+        assert(b.totals.maximumSanity === 210,
+          "event and boss modifiers add together");
+
+        assert(pathRun.effects.length === 2 &&
+          !pathRun.effects.some(e => e.source === "Boss encounter"),
+          "boss modifier does not persist into the path");
         // Tampered effects in the URL never start a fight.
         const forged = new URL(navigations[0], "http://x/");
         forged.searchParams.set("effects", JSON.stringify([{ attribute:"maximumSanity", percentage:900 }]));

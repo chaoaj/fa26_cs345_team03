@@ -10,8 +10,24 @@
 
 // Helper functions
 
+// Optional simulation telemetry; never changes combat state.
+function recordSharedCombatMetric(target, metric, amount) {
+  if (typeof CombatTelemetry === "undefined" ||
+      !CombatTelemetry.isActive()) return;
+
+  const side =
+    typeof player !== "undefined" && target === player
+      ? "player"
+      : typeof enemy !== "undefined" && target === enemy
+        ? "enemy"
+        : null;
+
+  if (side) CombatTelemetry.add(side + "." + metric, amount);
+}
+
 function dealBearDamage(target, amount) {
   const damage = Math.max(0, Math.floor(amount));
+  const sanityBefore = target.sanity;
 
   // Armor absorbs damage before Sanity.
   const absorbed = Math.min(target.armor ?? 0, damage);
@@ -20,6 +36,16 @@ function dealBearDamage(target, amount) {
   target.sanity = Math.max(
     0,
     target.sanity - (damage - absorbed)
+  );
+
+  const sanityDamage = sanityBefore - target.sanity;
+
+  recordSharedCombatMetric(target, "helperDamageAttempted", damage);
+  recordSharedCombatMetric(target, "helperArmorAbsorbed", absorbed);
+  recordSharedCombatMetric(target, "helperSanityDamage", sanityDamage);
+  recordSharedCombatMetric(
+    target, "helperOverkill",
+    Math.max(0, damage - absorbed - sanityDamage)
   );
 
   return damage;
@@ -45,12 +71,29 @@ function gainBearArmor(player, amount) {
   // Armor-generating effect once, then expire.
   if (amount > 0 && Number.isFinite(player.nextArmorMultiplier) &&
       player.nextArmorMultiplier !== 1) {
+    const armorWithoutWeakening = amount;
+
     amount = Math.floor(amount * player.nextArmorMultiplier);
+
+    recordSharedCombatMetric(
+      player, "armorWeakeningConsumed", 1
+    );
+
+    recordSharedCombatMetric(
+      player, "armorGenerationPrevented",
+      Math.max(0, armorWithoutWeakening - amount)
+    );
+
     player.nextArmorMultiplier = 1;
   }
   const armorBefore = player.armor ?? 0;
 
   player.armor = armorBefore + amount;
+
+  recordSharedCombatMetric(
+    player, "armorGenerated",
+    Math.max(0, player.armor - armorBefore)
+  );
 
   if (typeof emitAchievementEvent === "function") {
     emitAchievementEvent("armorGenerated", {
@@ -70,13 +113,69 @@ function healBear(player, amount) {
       bearAdventureEffects(player)
     );
   }
+  const healingRequested = Math.max(0, Math.floor(amount));
+  const sanityBefore = player.sanity;
+
   // Boss healing restrictions (#41): Withering prevents healing entirely;
   // Bear healing reduction and one-shot reductions shrink it.
   if (player.withering) {
+    recordSharedCombatMetric(
+      player, "witheringHealingBlocked",
+      Math.max(0, Math.floor(amount))
+    );
+
+    if (amount > 0) {
+      recordSharedCombatMetric(
+        player, "witheringHealingBlockEvents", 1
+      );
+    }
+
     amount = 0;
   } else {
+    const healingBeforeReduction =
+      Math.max(0, Math.floor(amount));
+
     amount *= player.healingReductionMultiplier ?? 1;
+
+    const healingAfterPersistentReduction =
+      Math.max(0, Math.floor(amount));
+
     amount *= player.nextHealingMultiplier ?? 1;
+
+    const healingAfterSingleUseReduction =
+      Math.max(0, Math.floor(amount));
+
+    recordSharedCombatMetric(
+      player, "persistentHealingReductionPrevented",
+      Math.max(
+        0,
+        healingBeforeReduction -
+        healingAfterPersistentReduction
+      )
+    );
+
+    recordSharedCombatMetric(
+      player, "singleUseHealingReductionPrevented",
+      Math.max(
+        0,
+        healingAfterPersistentReduction -
+        healingAfterSingleUseReduction
+      )
+    );
+
+    if ((player.healingReductionMultiplier ?? 1) < 1 &&
+        healingBeforeReduction > 0) {
+      recordSharedCombatMetric(
+        player, "persistentHealingReductionEvents", 1
+      );
+    }
+
+    if ((player.nextHealingMultiplier ?? 1) < 1) {
+      recordSharedCombatMetric(
+        player, "singleUseHealingReductionConsumed", 1
+      );
+    }
+
     player.nextHealingMultiplier = 1;
   }
   amount = Math.max(0, Math.floor(amount));
@@ -84,6 +183,26 @@ function healBear(player, amount) {
     player.maxSanity,
     player.sanity + amount
   );
+  const actualHealing = player.sanity - sanityBefore;
+
+  recordSharedCombatMetric(
+    player, "healingRequested", healingRequested
+  );
+  recordSharedCombatMetric(
+    player, "healingPrevented",
+    Math.max(0, healingRequested - amount)
+  );
+  recordSharedCombatMetric(
+    player, "healingAfterModifiers", amount
+  );
+  recordSharedCombatMetric(
+    player, "healingReceived", actualHealing
+  );
+  recordSharedCombatMetric(
+    player, "overhealing",
+    Math.max(0, amount - actualHealing)
+  );
+
   // Every healing effect is reported, even at full Sanity or when blocked,
   // so the combat engine can purify Spiky Beast Spikes.
   if (typeof onPlayerHealingEffect === "function") {
@@ -93,11 +212,14 @@ function healBear(player, amount) {
 
 function applyBearBleed(target, amount) {
   target.bleed = (target.bleed ?? 0) + amount;
+
+  recordSharedCombatMetric(target, "bleedApplied", amount);
 }
 
 // ordinaryPercentage lets callers (e.g. Owl Insight) contribute a percentage
 // bonus to the same additive stage as Primal Fury and adventure damage.
-function bearAttack(player, target, damage, ordinaryPercentage = 0) {
+function bearAttack(player, target, damage, ordinaryPercentage = 0,
+                    percentageSource = null) {
   // 1. Every percentage modifier adds into one total.
   let percentage = Number.isFinite(ordinaryPercentage) ? ordinaryPercentage : 0;
 
@@ -105,14 +227,36 @@ function bearAttack(player, target, damage, ordinaryPercentage = 0) {
   if (player.furyAttacks > 0) {
     percentage += 50;
     player.furyAttacks--;
+
+    recordSharedCombatMetric(player, "furyAttacksUsed", 1);
+    recordSharedCombatMetric(player, "furyPercentageApplied", 50);
   }
+
+  let weakeningPercentage = 0;
 
   // Boss debuffs (Maddening Roar, Wing Gust, ...) weaken the next attack once.
   // 0.85 becomes -15% in the same total instead of a separate multiply.
   // Math.round only cleans decimal noise (0.85 - 1 = -0.15000000000000002).
   if (Number.isFinite(player.nextAttackMultiplier) &&
       player.nextAttackMultiplier !== 1) {
-    percentage += Math.round((player.nextAttackMultiplier - 1) * 100);
+    const adjustment =
+      Math.round((player.nextAttackMultiplier - 1) * 100);
+
+    percentage += adjustment;
+
+    if (adjustment < 0) {
+      weakeningPercentage = -adjustment;
+
+      recordSharedCombatMetric(
+        player, "attackWeakeningConsumed", 1
+      );
+
+      recordSharedCombatMetric(
+        player, "attackWeakeningPercentage",
+        weakeningPercentage
+      );
+    }
+
     player.nextAttackMultiplier = 1;
   }
 
@@ -124,11 +268,101 @@ function bearAttack(player, target, damage, ordinaryPercentage = 0) {
     total = Math.max(0, Math.floor(damage * (100 + percentage) / 100));
   }
 
+  let damageWithoutWeakening = null;
+
+  if (weakeningPercentage > 0 &&
+      typeof CombatTelemetry !== "undefined" &&
+      CombatTelemetry.isActive()) {
+
+    const withoutWeakening =
+      percentage + weakeningPercentage;
+
+    damageWithoutWeakening =
+      typeof applyAdditiveDamage === "function"
+        ? applyAdditiveDamage(
+            damage,
+            bearAdventureEffects(player),
+            withoutWeakening
+          )
+        : Math.max(
+            0,
+            Math.floor(
+              damage * (100 + withoutWeakening) / 100
+            )
+          );
+  }
+
+  let damageWithoutInsight = null;
+
+  if (percentageSource === "insight" &&
+      ordinaryPercentage > 0 &&
+      typeof CombatTelemetry !== "undefined" &&
+      CombatTelemetry.isActive()) {
+
+    const withoutInsight = percentage - ordinaryPercentage;
+
+    damageWithoutInsight =
+      typeof applyAdditiveDamage === "function"
+        ? applyAdditiveDamage(
+            damage, bearAdventureEffects(player), withoutInsight
+          )
+        : Math.max(
+            0, Math.floor(damage * (100 + withoutInsight) / 100)
+          );
+  }
+
   // 3. Flat bonuses (Charge, Fierce Energy) are added after percentages.
   //    Heavy Energy's -3 is a negative flat change; damage never goes below 0.
   if (Number.isFinite(player.nextAttackBonus) && player.nextAttackBonus !== 0) {
     total = Math.max(0, total + player.nextAttackBonus);
+
+    if (damageWithoutInsight !== null) {
+      damageWithoutInsight = Math.max(
+        0, damageWithoutInsight + player.nextAttackBonus
+      );
+    }
+
+    if (damageWithoutWeakening !== null) {
+      damageWithoutWeakening = Math.max(
+        0,
+        damageWithoutWeakening + player.nextAttackBonus
+      );
+    }
+
     player.nextAttackBonus = 0;
+  }
+
+  if (damageWithoutWeakening !== null) {
+    recordSharedCombatMetric(
+      player, "attackWeakeningPotentialDamageLost",
+      Math.max(0, damageWithoutWeakening - total)
+    );
+  }
+
+  if (damageWithoutInsight !== null) {
+    const armor = target.armor ?? 0;
+    const sanity = target.sanity;
+
+    const potentialBonus = Math.max(
+      0, total - damageWithoutInsight
+    );
+
+    const withInsight = Math.min(
+      sanity, Math.max(0, total - armor)
+    );
+
+    const withoutInsight = Math.min(
+      sanity, Math.max(0, damageWithoutInsight - armor)
+    );
+
+    recordSharedCombatMetric(
+      player, "insightPotentialBonusDamage", potentialBonus
+    );
+
+    recordSharedCombatMetric(
+      player, "insightHelperBonusSanityDamage",
+      Math.max(0, withInsight - withoutInsight)
+    );
   }
 
   return dealBearDamage(target, total);
@@ -199,6 +433,11 @@ function bearLacerate(player, target) {
 
 // 11. Primal Fury
 function bearPrimalFury(player) {
+  recordSharedCombatMetric(player, "furyActivations", 1);
+  recordSharedCombatMetric(
+    player, "furyChargesReplaced",
+    player.furyAttacks ?? 0
+  );
   player.furyAttacks = 2;
 }
 
@@ -211,6 +450,7 @@ function bearWinterSlumber(player) {
 
 // 13. Unbreakable
 function bearUnbreakable(player) {
+  recordSharedCombatMetric(player, "unbreakableActivations", 1);
   gainBearArmor(player, 25);
   player.damageReductionMultiplier = 0.75;
   player.damageReductionRounds = 1;
@@ -218,6 +458,7 @@ function bearUnbreakable(player) {
 
 // 14. Counter Claw
 function bearCounterClaw(player) {
+  recordSharedCombatMetric(player, "counterClawArmed", 1);
   gainBearArmor(player, 12);
   player.counterDamage = 20;
   player.counterReady = true;
@@ -236,9 +477,22 @@ function bearCrushingClaws(player, target) {
   }
 
   const sanityBeforeBleed = target.sanity;
+  const armorBeforeBleed = target.armor ?? 0;
 
   dealBearDamage(target, bonusDamage);
   target.bleed = 0;
+
+  recordSharedCombatMetric(player, "crushingClawsActivations", 1);
+  recordSharedCombatMetric(target, "immediateBleedStacksConsumed", bleed);
+  recordSharedCombatMetric(target, "immediateBleedDamageAttempted", bonusDamage);
+  recordSharedCombatMetric(
+    target, "helperImmediateBleedSanityDamage",
+    Math.max(0, sanityBeforeBleed - target.sanity)
+  );
+  recordSharedCombatMetric(
+    target, "helperImmediateBleedArmorAbsorbed",
+    Math.max(0, armorBeforeBleed - (target.armor ?? 0))
+  );
 
   if (typeof emitAchievementEvent === "function") {
     emitAchievementEvent("bleedDamage", {

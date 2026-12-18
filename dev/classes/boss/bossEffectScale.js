@@ -20,7 +20,17 @@ function corruptedValidScale(value) {
 
 // Scale for damage dealt TO `target` by the current enemy.
 function corruptedIncomingScale(target) {
-  return corruptedValidScale(target && target.incomingEffectScale);
+  const corruptionScale =
+    corruptedValidScale(target && target.incomingEffectScale);
+
+  const bossScale = target?.bossIncomingDamageScale;
+
+  return corruptionScale * (
+    Number.isFinite(bossScale) &&
+    bossScale >= 0.1 && bossScale <= 10
+      ? bossScale
+      : 1
+  );
 }
 
 // Scale for healing a minion restores to itself.

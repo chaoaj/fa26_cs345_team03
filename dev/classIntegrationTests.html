@@ -135,7 +135,27 @@ async function until(w, expression, timeout = 30000) {
         try {
             if (w.eval(expression)) return;
         } catch (_) {}
-        await sleep(50);
+        const fastMode =
+            new URLSearchParams(window.location.search)
+                .get("simulation") === "fast";
+
+        if (fastMode) {
+            // Advance initialized combat directly.
+            if (w.eval(
+                "typeof SIMULATION_MODE !== 'undefined' && " +
+                "SIMULATION_MODE && " +
+                "typeof updateSimulationFrame === 'function' && " +
+                "typeof enemy !== 'undefined' && !!enemy && " +
+                "typeof playerSanity !== 'undefined' && !!playerSanity && " +
+                "typeof deckPile !== 'undefined' && !!deckPile && " +
+                "typeof discardPile !== 'undefined' && !!discardPile"
+            )) {
+                w.eval("updateSimulationFrame()");
+                if (w.eval(expression)) return;
+            }
+        }
+
+        await sleep(fastMode ? 1 : 50);
     }
 
     throw new Error("Timeout: " + expression);
@@ -190,7 +210,21 @@ function validateCombatState(state, context) {
         context + ": Invalid armor");
 }
 
-async function testCombatRounds(w) {
+async function testCombatRounds(
+    w, playerStrategy = "legacy"
+) {
+    assert(
+        ["legacy", "inexperienced", "experienced"].includes(playerStrategy),
+        "Unknown player strategy"
+    );
+
+    const strategicPlayer =
+        FULL_ENCOUNTER &&
+        ["legacy", "experienced"].includes(playerStrategy);
+
+    const experiencedPlayer =
+        FULL_ENCOUNTER && playerStrategy === "experienced";
+
     const rounds = [];
 
     for (let round = 1; round <= ROUND_LIMIT; round++) {
@@ -212,16 +246,58 @@ async function testCombatRounds(w) {
 
         validateCombatState(report.before, "Round start");
 
-        // Play naturally drawn, legal Energy cards.
-        for (let i = 0; i < 7; i++) {
+        // Shared energy execution.
+        async function playOneEnergy() {
             const action = w.eval(`(() => {
                 if (combatPhase !== "playerAction") return null;
 
-                const card = hand.find(c =>
+                const available = hand.filter(c =>
                     c.type === "energy" &&
                     canPlayCard(c) &&
                     player.energy < MAX_ENERGY
                 );
+
+                let card = available[0];
+
+                if (${experiencedPlayer}) {
+                    const combat = hand.filter(c =>
+                        c.type === "combat" &&
+                        canPlayCard(c)
+                    );
+
+                    const missing = Math.max(
+                        0, player.maxSanity - player.sanity
+                    );
+
+                    const capacity =
+                        MAX_ENERGY - player.energy;
+
+                    function energyScore(c) {
+                        const amount =
+                            c.data.energyProvided ?? 0;
+
+                        const overflow =
+                            Math.max(0, amount - capacity);
+
+                        const healing =
+                            c.data.id === "recoveryEnergy" ? 5 :
+                            c.data.id === "vitalEnergy" ? 2 : 0;
+
+                        const usefulHealing =
+                            player.withering ? 0 :
+                            Math.min(missing, healing);
+
+                        return Math.min(amount, capacity) * 10
+                            - overflow * 30
+                            + usefulHealing * 5
+                            - (healing - usefulHealing) * 3;
+                    }
+
+                    card = available
+                        .sort((a, b) =>
+                            energyScore(b) - energyScore(a)
+                        )[0];
+                }
 
                 if (!card) return null;
 
@@ -235,7 +311,7 @@ async function testCombatRounds(w) {
                 return result;
             })()`);
 
-            if (!action) break;
+            if (!action) return false;
 
             await until(w, ACTION_READY, 30000);
 
@@ -243,7 +319,16 @@ async function testCombatRounds(w) {
             validateCombatState(action.after, action.id);
             report.actions.push(action);
 
-            if (action.after.phase !== "playerAction") break;
+            return true;
+        }
+
+        if (!experiencedPlayer) {
+            for (let i = 0; i < 7; i++) {
+                if (!await playOneEnergy()) break;
+
+                if (report.actions.at(-1).after.phase !==
+                    "playerAction") break;
+            }
         }
 
         // Smoke tests retain the original one-attack strategy.
@@ -253,7 +338,159 @@ async function testCombatRounds(w) {
         for (let attackIndex = 0;
              attackIndex < attackLimit;
              attackIndex++) {
-        const attack = w.eval(`(() => {
+
+            if (experiencedPlayer) {
+                // Generate energy until a combat card is
+                // affordable, or no useful energy remains.
+                for (let energyIndex = 0;
+                     energyIndex < 7;
+                     energyIndex++) {
+
+                    const shouldGenerate = w.eval(`(() => {
+                        if (combatPhase !== "playerAction") {
+                            return false;
+                        }
+
+                        const combat = hand.filter(c =>
+                            c.type === "combat" &&
+                            canPlayCard(c)
+                        );
+
+                        const energyCards = hand.filter(c =>
+                            c.type === "energy" &&
+                            canPlayCard(c)
+                        );
+
+                        if (
+                            energyCards.length === 0 ||
+                            player.energy >= MAX_ENERGY
+                        ) return false;
+
+                        const availableEnergy =
+                            energyCards.reduce((sum, c) =>
+                                sum +
+                                (c.data.energyProvided ?? 0),
+                                0
+                            );
+
+                        const owlFlightPlanning =
+                            activeClassId === "owl" &&
+                            Boolean(enemy.flight);
+
+                        const demandCards = owlFlightPlanning
+                            ? combat.filter(c => {
+                                const id = c.data.id;
+                                const value = player.insight ?? 0;
+
+                                const gains = {
+                                    patientHunter: 75,
+                                    wingGust: 25,
+                                    piercingQuill:
+                                        (enemy.armor ?? 0) > 0
+                                            ? 50 : 0,
+                                    predatoryVision:
+                                        enemy.sanity >
+                                            enemy.maxSanity * 0.75
+                                                ? 75 : 25,
+                                    heightenedSenses:
+                                        player.sanity <
+                                            player.maxSanity / 2
+                                                ? 100 : 50
+                                };
+
+                                const gain = gains[id] ?? 0;
+
+                                const futureHeavy = combat.some(
+                                    other =>
+                                        other !== c &&
+                                        (other.data.energyCost ??
+                                            getCardCost(other)) >= 4 &&
+                                        other.data.id !==
+                                            "perfectForesight"
+                                );
+
+                                if (id === "perfectForesight") {
+                                    return !player.preserveInsight;
+                                }
+
+                                if (id === "midnightHunt") {
+                                    return !player.withering &&
+                                        value === 0 &&
+                                        player.maxSanity -
+                                            player.sanity >= 15;
+                                }
+
+                                return gain > 0 &&
+                                    (
+                                        value + gain <= 100 ||
+                                        (
+                                            futureHeavy &&
+                                            value < 200
+                                        )
+                                    );
+                            })
+                            : combat;
+
+                        const combatDemand =
+                            demandCards.reduce((sum, c) =>
+                                sum + getCardCost(c), 0
+                            );
+
+                        const hasOvercharge =
+                            activeClassId === "bunny" &&
+                            combat.some(c => c.data.overcharge);
+
+                        let target = Math.min(
+                            MAX_ENERGY,
+                            combatDemand
+                        );
+
+                        if (hasOvercharge) {
+                            target = Math.min(
+                                MAX_ENERGY,
+                                player.energy + availableEnergy
+                            );
+                        }
+
+                        if (
+                            combat.length > 0 &&
+                            player.energy < target
+                        ) return true;
+
+                        const missing = Math.max(
+                            0,
+                            player.maxSanity - player.sanity
+                        );
+
+                        if (
+                            !player.withering &&
+                            energyCards.some(c =>
+                                (c.data.id === "recoveryEnergy" &&
+                                 missing >= 5) ||
+                                (c.data.id === "vitalEnergy" &&
+                                 missing >= 2)
+                            )
+                        ) return true;
+
+                        // Use energy cards for secondary effects
+                        // and hand turnover when no combat remains.
+                        if (combat.length === 0) {
+                            return true;
+                        }
+
+                        return false;
+                    })()`);
+
+                    if (!shouldGenerate) break;
+
+                    if (!await playOneEnergy()) break;
+
+                    if (report.actions.at(-1).after.phase !==
+                        "playerAction") break;
+                }
+            }
+
+            const attack = w.eval(`(() => {
             if (combatPhase !== "playerAction") return null;
 
             const playable = hand.filter(c =>
@@ -264,7 +501,7 @@ async function testCombatRounds(w) {
 
                 let card = playable[0];
 
-                if (${FULL_ENCOUNTER} &&
+                if (${strategicPlayer} &&
                     activeClassId === "wolf") {
 
                     const setup = {
@@ -289,9 +526,394 @@ async function testCombatRounds(w) {
                     const missingSanity =
                         player.maxSanity - player.sanity;
 
+                    function experiencedWolfScore(c) {
+                        const id = c.data.id;
+                        const cost = getCardCost(c);
+
+                        const chance = Math.max(
+                            0, player.packmateChance ?? 0
+                        );
+
+                        const copyBonus = Math.max(
+                            0, player.packmateDamage ?? 0
+                        );
+
+                        const missing = Math.max(
+                            0, player.maxSanity - player.sanity
+                        );
+
+                        const danger = Math.max(
+                            0,
+                            65 - player.sanity -
+                            (player.armor ?? 0)
+                        );
+
+                        const enemyHealth =
+                            enemy.sanity + (enemy.armor ?? 0);
+
+                        const flying = Boolean(enemy.flight);
+
+                        const spikes = Math.max(
+                            0,
+                            enemy.spikeAbsorptionRemaining ?? 0
+                        );
+
+                        const damageMap = {
+                            fangStrike: 25,
+                            swiftFang: 20,
+                            savageClaw: 20,
+                            coordinatedStrike: 40,
+                            huntingGrounds: 50,
+                            flankingAttack: 30,
+                            predatoryInstinct: 30,
+                            packTactics: 45,
+                            moonlitHunt: 75
+                        };
+
+                        const chanceMap = {
+                            fangStrike: 25,
+                            swiftFang: 50,
+                            packFormation: 50,
+                            savageClaw: 25,
+                            packBond: 25,
+                            rallyingHowl: 75,
+                            coordinatedStrike: 50,
+                            huntingGrounds: 0,
+                            flankingAttack: 100,
+                            predatoryInstinct:
+                                enemy.sanity <
+                                enemy.maxSanity / 2 ? 75 : 25,
+                            packTactics: 75,
+                            unwaveringLoyalty: 50,
+                            alphasCommand: 100,
+                            callOfTheWild: 200,
+                            moonlitHunt: 100
+                        };
+
+                        const healingMap = {
+                            packBond: 10,
+                            unwaveringLoyalty: 20
+                        };
+
+                        const setupBonus = {
+                            packFormation: 5,
+                            alphasCommand: 10
+                        };
+
+                        const setupIds = [
+                            "packFormation",
+                            "rallyingHowl",
+                            "alphasCommand",
+                            "callOfTheWild"
+                        ];
+
+                        const gain = chanceMap[id] ?? 0;
+
+                        const followUps = playable.filter(other =>
+                            other !== c &&
+                            getCardCost(other) + cost <=
+                                player.energy
+                        );
+
+                        function estimate(
+                            cardId,
+                            initialChance,
+                            bonus,
+                            useModifiers
+                        ) {
+                            const totalChance =
+                                initialChance +
+                                (chanceMap[cardId] ?? 0);
+
+                            const copies = totalChance / 100;
+
+                            const guaranteed =
+                                Math.floor(copies);
+
+                            const fraction =
+                                copies - guaranteed;
+
+                            const base =
+                                damageMap[cardId] ?? 0;
+
+                            const multiplier = useModifiers
+                                ? Math.max(
+                                    0,
+                                    player.nextAttackMultiplier ?? 1
+                                )
+                                : 1;
+
+                            const flat = useModifiers
+                                ? player.nextAttackBonus ?? 0
+                                : 0;
+
+                            const hit = base > 0
+                                ? Math.max(
+                                    0,
+                                    Math.floor(base * multiplier) +
+                                    flat
+                                )
+                                : 0;
+
+                            const copyDamage = base > 0
+                                ? Math.max(0, hit + bonus)
+                                : 0;
+
+                            function resolved(n) {
+                                return flying ? 0 : Math.min(
+                                    enemyHealth,
+                                    Math.max(
+                                        0,
+                                        hit + n * copyDamage -
+                                        spikes
+                                    )
+                                );
+                            }
+
+                            const damage =
+                                resolved(guaranteed) *
+                                    (1 - fraction) +
+                                resolved(guaranteed + 1) *
+                                    fraction;
+
+                            const bleed = cardId === "savageClaw"
+                                ? 3 * (1 + copies)
+                                : 0;
+
+                            const healBase =
+                                healingMap[cardId] ?? 0;
+
+                            const persistentHealing = Math.max(
+                                0,
+                                player.healingReductionMultiplier ?? 1
+                            );
+
+                            const firstHealing = Math.floor(
+                                healBase * persistentHealing *
+                                Math.max(
+                                    0,
+                                    player.nextHealingMultiplier ?? 1
+                                )
+                            );
+
+                            const copyHealing = Math.floor(
+                                healBase * persistentHealing
+                            );
+
+                            function healed(n) {
+                                return player.withering ? 0 :
+                                    Math.min(
+                                        missing,
+                                        firstHealing +
+                                        n * copyHealing
+                                    );
+                            }
+
+                            const healing =
+                                healed(guaranteed) *
+                                    (1 - fraction) +
+                                healed(guaranteed + 1) *
+                                    fraction;
+
+                            const bleedValue = Math.min(
+                                enemyHealth,
+                                bleed * 2.5
+                            );
+
+                            return {
+                                damage,
+                                guaranteedDamage:
+                                    resolved(guaranteed),
+                                bleed,
+                                healing,
+                                value:
+                                    damage +
+                                    bleedValue +
+                                    healing *
+                                        (1.8 + danger / 15)
+                            };
+                        }
+
+                        const current = estimate(
+                            id, chance, copyBonus, true
+                        );
+
+                        if (
+                            !flying &&
+                            current.guaranteedDamage >= enemyHealth &&
+                            enemyHealth > 0
+                        ) {
+                            return 1000 - cost;
+                        }
+
+                        const isSetup = setupIds.includes(id);
+
+                        const isHealing = id in healingMap;
+
+                        const extraBonus = setupBonus[id] ?? 0;
+
+                        const usefulFollowUps = followUps.filter(other =>
+                            other.data.id in damageMap ||
+                            other.data.id in healingMap
+                        );
+
+                        const improvements =
+                            usefulFollowUps.map(other => {
+                                const otherId = other.data.id;
+
+                                const before = estimate(
+                                    otherId,
+                                    chance,
+                                    copyBonus,
+                                    isSetup || isHealing
+                                );
+
+                                const after = estimate(
+                                    otherId,
+                                    chance + gain,
+                                    copyBonus + extraBonus,
+                                    isSetup || isHealing
+                                );
+
+                                return {
+                                    improvement: Math.max(
+                                        0,
+                                        after.value - before.value
+                                    ),
+                                    cost: getCardCost(other)
+                                };
+                            });
+
+                        improvements.sort(
+                            (a, b) =>
+                                b.improvement - a.improvement
+                        );
+
+                        let remainingEnergy =
+                            player.energy - cost;
+
+                        let futureValue = 0;
+                        let evaluated = 0;
+
+                        for (const item of improvements) {
+                            if (item.cost > remainingEnergy) {
+                                continue;
+                            }
+
+                            futureValue +=
+                                item.improvement *
+                                (evaluated === 0 ? 1 : 0.8);
+
+                            remainingEnergy -= item.cost;
+                            evaluated++;
+
+                            if (evaluated >= 2) break;
+                        }
+
+                        if (isSetup) {
+                            if (futureValue <= 0) return -100;
+
+                            const reliabilityBonus =
+                                usefulFollowUps.some(other =>
+                                    chance + gain +
+                                    (chanceMap[other.data.id] ?? 0)
+                                        >= 100 &&
+                                    chance +
+                                    (chanceMap[other.data.id] ?? 0)
+                                        < 100
+                                ) ? 25 : 0;
+
+                            return futureValue * 2.5 +
+                                reliabilityBonus -
+                                cost * 3;
+                        }
+
+                        let value =
+                            current.value +
+                            futureValue * 1.1 -
+                            cost * 3;
+
+                        if (
+                            isHealing &&
+                            !player.withering &&
+                            (
+                                activeBoss?.id ===
+                                    "corruptedSpikyBeast" ||
+                                activeBoss?.id ===
+                                    "corruptedWolf"
+                            )
+                        ) {
+                            value += Math.min(
+                                25,
+                                Math.max(
+                                    0,
+                                    (enemy.spikes ?? 0) +
+                                    (enemy.corruptedSpikes ?? 0)
+                                ) * 5
+                            );
+                        }
+
+                        if (
+                            isHealing &&
+                            current.healing <= 0 &&
+                            futureValue <= 0 &&
+                            value <= 0
+                        ) {
+                            return -100;
+                        }
+
+                        if (
+                            flying &&
+                            current.bleed <= 0 &&
+                            current.healing <= 0 &&
+                            futureValue <= 0
+                        ) {
+                            return -100;
+                        }
+
+                        return value;
+                    }
+
                     function score(c) {
                         const id = c.data.id;
                         const cost = getCardCost(c);
+
+                        if (enemy.flight) {
+                            const useful = other => {
+                                const otherId = other.data.id;
+
+                                if (otherId === "savageClaw") {
+                                    return true;
+                                }
+
+                                return !player.withering &&
+                                    missingSanity >= 10 &&
+                                    ["packBond", "unwaveringLoyalty"]
+                                        .includes(otherId);
+                            };
+
+                            if (id in setup) {
+                                const canFollowUp = playable.some(other =>
+                                    other !== c &&
+                                    useful(other) &&
+                                    getCardCost(other) + cost
+                                        <= player.energy
+                                );
+
+                                return canFollowUp ? setup[id] : -100;
+                            }
+
+                            if (id === "savageClaw") return 115;
+
+                            if (id === "packBond" ||
+                                id === "unwaveringLoyalty") {
+                                return !player.withering &&
+                                    missingSanity >= 10
+                                    ? 105 : -100;
+                            }
+
+                            return -100;
+                        }
 
                         if (id in setup) {
                             const canFollowUp = playable.some(other =>
@@ -317,13 +939,18 @@ async function testCombatRounds(w) {
                         return attacks[id] ?? 0;
                     }
 
+                    const wolfScorer = ${experiencedPlayer}
+                        ? experiencedWolfScore
+                        : score;
+
                     card = playable
-                        .filter(c => score(c) >= 0)
-                        .sort((a, b) => score(b) - score(a))[0];
+                        .filter(c => wolfScorer(c) >= 0)
+                        .sort((a, b) =>
+                            wolfScorer(b) - wolfScorer(a))[0];
                 }
 
 
-                if (${FULL_ENCOUNTER} &&
+if (${strategicPlayer} &&
                     ["bear", "owl", "bunny"].includes(activeClassId)) {
 
                     const missing = player.maxSanity - player.sanity;
@@ -342,8 +969,321 @@ async function testCombatRounds(w) {
                         );
                     }
 
+                    function experiencedBearScore(c) {
+                        const id = c.data.id;
+                        const cost = getCardCost(c);
+
+                        const sanity = player.sanity;
+                        const maxSanity = player.maxSanity;
+                        const healthRatio = sanity / maxSanity;
+
+                        const decay = player.decay ?? 0;
+                        const leech = player.leechingPoison ?? 0;
+
+                        const periodicPressure = decay + leech;
+
+                        const armorMultiplier = Math.max(
+                            0, player.nextArmorMultiplier ?? 1
+                        );
+
+                        const attackMultiplier = Math.max(
+                            0, enemy.nextAttackMultiplier ?? 1
+                        );
+
+                        const attackReduction =
+                            enemy.nextAttackReduction ?? 0;
+
+                        const attackBonus =
+                            player.nextAttackBonus ?? 0;
+
+                        const fury = player.furyAttacks ?? 0;
+
+                        const effectiveHealth =
+                            sanity + armor;
+
+                        const defensivePressure =
+                            Math.max(0, 75 - effectiveHealth)
+                            * 0.8 +
+                            Math.min(30, periodicPressure);
+
+                        const urgentDefense =
+                            effectiveHealth <= 35;
+
+                        const attacks = [
+                            "swipe", "bite", "claw",
+                            "bearHug", "charge", "maul",
+                            "lacerate", "crushingClaws"
+                        ];
+
+                        const followUp = hasFollowUp(
+                            c, attacks
+                        );
+
+                        const maulFollowUp = hasFollowUp(
+                            c, ["maul", "crushingClaws"]
+                        );
+
+                        const bleedFollowUp = hasFollowUp(
+                            c, ["claw", "lacerate"]
+                        );
+
+                        const baseDamage = {
+                            swipe: 8,
+                            bite: 12,
+                            claw: 6,
+                            bearHug: 10,
+                            charge: 12,
+                            maul: 16 + (bleed > 0 ? 8 : 0),
+                            lacerate: 10,
+                            crushingClaws: 35
+                        };
+
+                        const flying = Boolean(enemy.flight);
+
+                        const damage = flying ? 0 :
+                            Math.max(
+                                0,
+                                (baseDamage[id] ?? 0) +
+                                attackBonus
+                            );
+
+                        const enemyHealth =
+                            enemy.sanity + (enemy.armor ?? 0);
+
+                        // Estimated finishing opportunity.
+                        // Boss mitigation may still prevent it.
+                        const finishingBonus =
+                            damage > 0 &&
+                            damage >= enemyHealth
+                                ? 150 : 0;
+
+                        const armorNeed =
+                            Math.max(
+                                0,
+                                30 + Math.min(
+                                    20, periodicPressure
+                                ) - armor
+                            );
+
+                        const armorValue =
+                            Math.min(
+                                armorNeed,
+                                Math.floor(8 * armorMultiplier)
+                            );
+
+                        const healingValue =
+                            player.withering ? 0 :
+                            Math.min(missing, 8);
+
+                        const survivalBonus =
+                            urgentDefense ? 35 : 0;
+
+                        switch (id) {
+                            case "thickHide":
+                                return 35 +
+                                    armorValue * 6 +
+                                    (armor < 15 ? 15 : 0) +
+                                    defensivePressure +
+                                    survivalBonus -
+                                    Math.max(0, armor - 40);
+
+                            case "honeyFeast":
+                                if (healingValue <= 0) {
+                                    return -100;
+                                }
+
+                                return 40 +
+                                    healingValue * 7 +
+                                    defensivePressure +
+                                    survivalBonus;
+
+                            case "roar":
+                                if (attackMultiplier <= 0) {
+                                    return -100;
+                                }
+
+                                return 45 +
+                                    Math.min(
+                                        1, attackMultiplier
+                                    ) * 20 +
+                                    defensivePressure +
+                                    survivalBonus;
+
+                            case "claw":
+                            case "lacerate": {
+                                const stacks =
+                                    id === "claw" ? 3 : 6;
+
+                                const setupBonus =
+                                    bleed === 0 &&
+                                    maulFollowUp ? 40 : 0;
+
+                                // Estimate incremental Bleed
+                                // damage over the next 3 ticks.
+                                let bleedValue = 0;
+
+                                for (let tick = 0; tick < 3; tick++) {
+                                    bleedValue +=
+                                        Math.max(
+                                            0, bleed + stacks - tick
+                                        ) -
+                                        Math.max(0, bleed - tick);
+                                }
+
+                                bleedValue = Math.min(
+                                    bleedValue,
+                                    Math.max(0, enemy.sanity - damage)
+                                );
+
+                                return 65 +
+                                    damage * 2 +
+                                    stacks * 8 +
+                                    bleedValue * 3 +
+                                    Math.min(20, bleed) +
+                                    setupBonus +
+                                    finishingBonus;
+                            }
+
+                            case "charge":
+                                if (flying) return -100;
+
+                                return 55 +
+                                    damage * 2 +
+                                    (followUp ? 35 : 0) +
+                                    finishingBonus;
+
+                            case "maul":
+                                if (flying) return -100;
+
+                                return 50 +
+                                    damage * 2 +
+                                    (bleed > 0 ? 20 : 0) -
+                                    (bleed === 0 &&
+                                     bleedFollowUp ? 35 : 0) +
+                                    finishingBonus;
+
+                            case "bearHug":
+                                return 45 +
+                                    damage * 2 +
+                                    Math.max(
+                                        0,
+                                        20 - attackReduction * 2
+                                    ) +
+                                    defensivePressure +
+                                    survivalBonus +
+                                    finishingBonus;
+
+                            case "bite":
+                            case "swipe":
+                                if (flying) return -100;
+
+                                return 35 +
+                                    damage * 3 +
+                                    finishingBonus;
+
+                            case "primalFury":
+                                if (fury > 0 || !followUp) {
+                                    return -100;
+                                }
+
+                                if (flying) return -100;
+
+                                return 145;
+
+                            case "winterSlumber":
+                                // This ability ends combat.
+                                if (
+                                    playable.some(other =>
+                                        other !== c
+                                    ) && !urgentDefense
+                                ) return -100;
+
+                                return 45 +
+                                    (player.withering ? 0 :
+                                     Math.min(missing, 20) * 4) +
+                                    Math.min(
+                                        armorNeed,
+                                        Math.floor(
+                                            12 * armorMultiplier
+                                        )
+                                    ) * 4 +
+                                    defensivePressure +
+                                    survivalBonus;
+
+                            case "unbreakable":
+                                return 70 +
+                                    Math.min(
+                                        armorNeed,
+                                        Math.floor(
+                                            25 * armorMultiplier
+                                        )
+                                    ) * 3 +
+                                    defensivePressure +
+                                    survivalBonus;
+
+                            case "counterClaw":
+                                return 55 +
+                                    Math.min(
+                                        armorNeed,
+                                        Math.floor(
+                                            12 * armorMultiplier
+                                        )
+                                    ) * 4 +
+                                    (player.counterReady
+                                        ? 0 : 30) +
+                                    defensivePressure +
+                                    survivalBonus;
+
+                            case "crushingClaws":
+                                if (flying) return -100;
+
+                                const immediateBleed =
+                                    bleed * (bleed + 1) / 2;
+
+                                return 65 +
+                                    damage * 2 +
+                                    immediateBleed * 2 +
+                                    finishingBonus;
+
+                            default:
+                                return 0;
+                        }
+                    }
+
                     function bearScore(c) {
                         const id = c.data.id;
+
+                        if (enemy.flight) {
+                            switch (id) {
+                                case "lacerate":
+                                    return 150;
+                                case "claw":
+                                    return 135;
+                                case "thickHide":
+                                    return armor < 30 ? 110 : 40;
+                                case "honeyFeast":
+                                    return !player.withering &&
+                                        missing >= 8 ? 120 : -100;
+                                case "roar":
+                                    return (enemy.nextAttackMultiplier ?? 1)
+                                        > 0.5 ? 75 : -100;
+                                case "bearHug":
+                                    return 60;
+                                case "primalFury":
+                                    return (player.furyAttacks ?? 0)
+                                        === 0 ? 85 : -100;
+                                case "winterSlumber":
+                                    return playable.length === 1 &&
+                                        ((!player.withering && missing >= 15)
+                                        || armor < 15) ? 70 : -100;
+                                case "unbreakable":
+                                    return armor < 30 ? 130 : 70;
+                                case "counterClaw":
+                                    return player.counterReady ? 40 : 100;
+                                default:
+                                    return -100;
+                            }
+                        }
 
                         const attacks = [
                             "swipe", "bite", "claw", "bearHug",
@@ -409,6 +1349,329 @@ async function testCombatRounds(w) {
                         }
                     }
 
+                    function experiencedOwlScore(c) {
+                        const id = c.data.id;
+                        const cost = getCardCost(c);
+                        const flying = Boolean(enemy.flight);
+
+                        const flightCapable =
+                            activeBoss?.id === "corruptedBird";
+
+                        const flatBonus =
+                            player.nextAttackBonus ?? 0;
+                        const preserved = Boolean(player.preserveInsight);
+
+                        const enemyArmor = enemy.armor ?? 0;
+                        const enemyHealth = enemy.sanity + enemyArmor;
+
+                        const danger = Math.max(
+                            0,
+                            60 - player.sanity - armor
+                        );
+
+                        function baseDamage(card, value) {
+                            const damage = {
+                                razorFeathers: 30,
+                                wingGust: 15,
+                                piercingQuill: 15,
+                                predatoryVision: 15,
+                                featherVolley: 50,
+                                sharpenedPlumage: 40,
+                                silentPursuit:
+                                    enemy.sanity < enemy.maxSanity / 2
+                                        ? 55 : 40,
+                                featherBarrage: 65,
+                                descendingStrike: 55,
+                                calculatedAssault:
+                                    value === 100 ? 65 : 45,
+                                fatalDescent:
+                                    value > 100 ? 85 : 65,
+                                midnightHunt: 65
+                            };
+
+                            return damage[card.data.id] ?? 0;
+                        }
+
+                        function eligible(card, value) {
+                            const printed =
+                                card.data.energyCost ??
+                                getCardCost(card);
+
+                            return baseDamage(card, value) > 0 &&
+                                (
+                                    printed >= 4 ||
+                                    (printed === 3 && value <= 100)
+                                );
+                        }
+
+                        function expectedDamage(card, value) {
+                            const base = baseDamage(card, value);
+
+                            return base * (
+                                eligible(card, value)
+                                    ? 1 + value / 100
+                                    : 1
+                            );
+                        }
+
+                        function insightGain(card) {
+                            switch (card.data.id) {
+                                case "patientHunter":
+                                    return 75;
+
+                                case "wingGust":
+                                case "sharpenedPlumage":
+                                    return 25;
+
+                                case "piercingQuill":
+                                    return enemyArmor > 0 ? 50 : 0;
+
+                                case "predatoryVision":
+                                    return enemy.sanity >
+                                        enemy.maxSanity * 0.75
+                                            ? 75 : 25;
+
+                                case "heightenedSenses":
+                                    return player.sanity <
+                                        player.maxSanity / 2
+                                            ? 100 : 50;
+
+                                case "perfectForesight":
+                                    return insight < 100 ? 100 : 0;
+
+                                default:
+                                    return 0;
+                            }
+                        }
+
+                        const gain = insightGain(c);
+                        const rawDamage = expectedDamage(c, insight);
+                        const damage = flying || rawDamage <= 0
+                            ? 0
+                            : Math.max(0, rawDamage + flatBonus);
+
+                        const consumes =
+                            eligible(c, insight) && !preserved;
+
+                        const nextInsight =
+                            (consumes ? 0 : insight) + gain;
+
+                        const remainingEnergy =
+                            Math.max(0, player.energy - cost);
+
+                        const followUps = playable.filter(other =>
+                            other !== c &&
+                            getCardCost(other) <= remainingEnergy
+                        );
+
+                        const heavyFollowUps = followUps.filter(other =>
+                            eligible(other, nextInsight)
+                        );
+
+                        const heavyBefore = followUps.filter(other =>
+                            eligible(other, insight)
+                        );
+
+                        const bestAfter = Math.max(
+                            0,
+                            ...heavyFollowUps.map(other =>
+                                expectedDamage(other, nextInsight)
+                            )
+                        );
+
+                        const bestBefore = Math.max(
+                            0,
+                            ...heavyBefore.map(other =>
+                                expectedDamage(other, insight)
+                            )
+                        );
+
+                        const incrementalDamage =
+                            Math.max(0, bestAfter - bestBefore);
+
+                        const blocksThreeCost =
+                            insight <= 100 &&
+                            nextInsight > 100 &&
+                            heavyBefore.length > 0 &&
+                            heavyFollowUps.length === 0;
+
+                        const healing =
+                            id === "midnightHunt" &&
+                            !player.withering
+                                ? Math.min(25, missing)
+                                : 0;
+
+                        const defensiveValue =
+                            id === "descendingStrike"
+                                ? Math.max(
+                                    0,
+                                    enemy.nextAttackMultiplier ?? 1
+                                ) * (20 + danger)
+                                : 0;
+
+                        if (flying) {
+                            if (eligible(c, insight) && insight > 0) {
+                                return -100;
+                            }
+
+                            if (id === "perfectForesight") {
+                                return preserved ? -100 : 130;
+                            }
+
+                            if (gain > 0) {
+                                const futureHeavy = hand.some(other =>
+                                    other !== c &&
+                                    other.type === "combat" &&
+                                    (other.data.energyCost ??
+                                        getCardCost(other)) >= 4 &&
+                                    baseDamage(other, insight) > 0
+                                );
+
+                                if (
+                                    insight <= 100 &&
+                                    nextInsight > 100 &&
+                                    !futureHeavy
+                                ) {
+                                    return -100;
+                                }
+
+                                const futureValue =
+                                    insight < 100 ? 1 :
+                                    futureHeavy && insight < 200
+                                        ? 0.7 : 0;
+
+                                return futureValue > 0
+                                    ? 35 + gain * futureValue
+                                    : -100;
+                            }
+
+                            if (healing >= 15) {
+                                return healing * 4;
+                            }
+
+                            return -100;
+                        }
+
+                        if (damage > 0 && damage >= enemyHealth) {
+                            return 300 + damage / Math.max(1, cost);
+                        }
+
+                        if (
+                            id === "perfectForesight" &&
+                            preserved
+                        ) {
+                            return -100;
+                        }
+
+                        let score =
+                            damage / Math.max(1, cost) * 3;
+
+                        score += healing * (2 + danger / 30);
+                        score += defensiveValue;
+
+                        if (eligible(c, insight) && insight > 0) {
+                            score += 15;
+
+                            if (preserved) {
+                                score += 15;
+                            }
+                        }
+
+                        if (gain > 0) {
+                            const fourCostFollowUp = heavyFollowUps.some(
+                                other =>
+                                    (other.data.energyCost ??
+                                        getCardCost(other)) >= 4
+                            );
+
+                            let setupWeight =
+                                insight < 100 ? 0.7 : 0.3;
+
+                            if (fourCostFollowUp) {
+                                setupWeight += 0.35;
+                            }
+
+                            if (
+                                flightCapable &&
+                                nextInsight <= 100 &&
+                                !consumes
+                            ) {
+                                setupWeight += 0.8;
+                            }
+
+                            if (
+                                flightCapable &&
+                                nextInsight > 100 &&
+                                fourCostFollowUp
+                            ) {
+                                setupWeight += 0.5;
+                            }
+
+                            if (
+                                enemyHealth <= 40 &&
+                                !flightCapable &&
+                                heavyFollowUps.length === 0
+                            ) {
+                                setupWeight *= 0.35;
+                            }
+
+                            const setupValue =
+                                gain * setupWeight;
+
+                            score += setupValue;
+
+                            if (!consumes) {
+                                score += incrementalDamage * 1.5;
+                            }
+
+                            if (blocksThreeCost) {
+                                score -= 65;
+                            }
+
+                            if (
+                                heavyFollowUps.length === 0 &&
+                                nextInsight > 100
+                            ) {
+                                score -= 25 + danger * 0.5;
+                            }
+
+                            if (
+                                rawDamage === 0 &&
+                                heavyFollowUps.length === 0
+                            ) {
+                                score -= danger;
+                            }
+                        }
+
+                        if (
+                            id === "perfectForesight" &&
+                            !preserved
+                        ) {
+                            score += heavyFollowUps.length > 0
+                                ? 60 : 20;
+                        }
+
+                        if (consumes && insight > 0) {
+                            const alternatives = playable.filter(other =>
+                                other !== c &&
+                                eligible(other, insight)
+                            );
+
+                            const strongest = Math.max(
+                                damage,
+                                ...alternatives.map(other =>
+                                    expectedDamage(other, insight)
+                                )
+                            );
+
+                            score -= Math.max(
+                                0, strongest - damage
+                            ) * 0.8;
+                        }
+
+                        return score;
+                    }
+
                     function owlScore(c) {
                         const id = c.data.id;
                         const cost = getCardCost(c);
@@ -421,6 +1684,40 @@ async function testCombatRounds(w) {
                         ];
 
                         const follow = hasFollowUp(c, heavy);
+
+                        // Preserve damaging attacks during Flight.
+                        // Setup and independent healing remain useful.
+                        if (enemy.flight) {
+                            switch (id) {
+                                case "patientHunter":
+                                    return insight <= 100 ? 150 : -100;
+
+                                case "heightenedSenses":
+                                    return insight <= 100 ? 145 : -100;
+
+                                case "predatoryVision":
+                                    return insight <= 100 ? 130 : -100;
+
+                                case "wingGust":
+                                    return insight <= 100 ? 120 : -100;
+
+                                case "piercingQuill":
+                                    return (enemy.armor ?? 0) > 0 &&
+                                        insight <= 100 ? 125 : -100;
+
+                                case "perfectForesight":
+                                    return !player.preserveInsight
+                                        ? 155 : -100;
+
+                                case "midnightHunt":
+                                    return !player.withering &&
+                                        missing >= 25 &&
+                                        insight === 0 ? 100 : -100;
+
+                                default:
+                                    return -100;
+                            }
+                        }
 
                         switch (id) {
                             case "patientHunter":
@@ -484,6 +1781,273 @@ async function testCombatRounds(w) {
                         return score;
                     }
 
+                    function experiencedBunnyScore(c) {
+                        const id = c.data.id;
+                        const cost = getCardCost(c);
+                        const energy = player.energy ?? 0;
+                        const combo = player.combo ?? 0;
+                        const poison = enemy.poison ?? 0;
+                        const flying = Boolean(enemy.flight);
+
+                        const overcharge =
+                            c.data.overcharge && cost === 0
+                                ? energy : 0;
+
+                        const enemyHealth =
+                            enemy.sanity + (enemy.armor ?? 0);
+
+                        const missing = Math.max(
+                            0, player.maxSanity - player.sanity
+                        );
+
+                        const danger = Math.max(
+                            0, 60 - player.sanity -
+                            (player.armor ?? 0)
+                        );
+
+                        const damages = {
+                            quickStrike: 5 + 10 * overcharge,
+                            toxicScratch: 3,
+                            venomStrike: 10,
+                            doubleKick: 20,
+                            toxicSlash: 10 +
+                                Math.floor(poison * 0.25),
+                            deepCut: 20,
+                            infectiousWound: 8,
+                            bladeDance: 24,
+                            venomousAmbush: 15,
+                            rapidReflexes: 10,
+                            virulentStrike: 12,
+                            bloodRemedy: 10,
+                            relentlessAssault:
+                                15 + 5 * combo +
+                                15 * overcharge,
+                            toxicOverload: 20,
+                            venomExecution: 40 + poison
+                        };
+
+                        const applications = {
+                            toxicScratch: 2 + 3 * overcharge,
+                            venomStrike: 5,
+                            deepCut: 1,
+                            infectiousWound: 3 + 2 * combo,
+                            venomousAmbush: 8,
+                            rapidReflexes: 1,
+                            virulentStrike:
+                                Math.floor(poison * 0.25),
+                            toxicOverload:
+                                Math.floor(poison * 0.5) +
+                                5 * overcharge,
+                            venomExecution: 1
+                        };
+
+                        const rawDamage = damages[id] ?? 0;
+                        const addedPoison = applications[id] ?? 0;
+
+                        const grossDamage = flying ? 0 :
+                            rawDamage + (rawDamage > 0
+                                ? player.nextAttackBonus ?? 0
+                                : 0);
+
+                        const spikeCapacity = Math.max(
+                            0,
+                            enemy.spikeAbsorptionRemaining ?? 0
+                        );
+
+                        const damage = Math.max(
+                            0,
+                            grossDamage - spikeCapacity
+                        );
+
+                        const healing =
+                            id === "bloodRemedy" &&
+                            !player.withering
+                                ? Math.min(
+                                    missing, 20,
+                                    Math.floor(poison * 0.25)
+                                )
+                                : 0;
+
+                        const others = hand.filter(other =>
+                            other !== c &&
+                            other.type === "combat"
+                        );
+
+                        const affordableOthers = playable.filter(
+                            other => other !== c
+                        );
+
+                        const refreshNeeded =
+                            poison > 0 &&
+                            !enemy.poisonAddedThisRound;
+
+                        const refreshValue =
+                            refreshNeeded && addedPoison > 0
+                                ? Math.min(poison, enemyHealth)
+                                : 0;
+
+                        const activePoison =
+                            enemy.poisonAddedThisRound ||
+                            addedPoison > 0
+                                ? poison + addedPoison : 0;
+
+                        if (
+                            !flying &&
+                            damage >= enemyHealth
+                        ) {
+                            return 1000 + damage;
+                        }
+
+                        let score =
+                            damage +
+                            addedPoison * 3 +
+                            refreshValue * 3 +
+                            healing * (2.5 + danger / 12) -
+                            cost * 8;
+
+                        if (
+                            addedPoison > 0 &&
+                            damage + activePoison >= enemyHealth
+                        ) {
+                            score += 150;
+                        }
+
+                        if (flying) {
+                            if (
+                                addedPoison === 0 &&
+                                healing === 0
+                            ) {
+                                return -100;
+                            }
+
+                            score += addedPoison * 2;
+                        }
+
+                        // Reward combo discounts unlocked
+                        // for subsequent combat cards.
+
+                        for (const other of others) {
+                            if (
+                                other.data.comboDiscount &&
+                                (other.data.energyCost ?? 0) > combo
+                            ) {
+                                score += 10;
+                            }
+                        }
+
+                        // Delay discounted attacks when
+                        // another card can reduce their cost.
+
+                        if (
+                            c.data.comboDiscount &&
+                            cost > 0 &&
+                            affordableOthers.some(other =>
+                                !other.data.overcharge &&
+                                getCardCost(other) <= cost
+                            )
+                        ) {
+                            score -= 25;
+                        }
+
+                        // Infectious Wound benefits from
+                        // additional combo accumulation.
+
+                        if (
+                            id === "infectiousWound" &&
+                            affordableOthers.some(other =>
+                                !other.data.overcharge &&
+                                energy - getCardCost(other) >= cost
+                            )
+                        ) {
+                            score -= 18;
+                        }
+
+                        const poisonScaling = [
+                            "toxicSlash",
+                            "virulentStrike",
+                            "bloodRemedy",
+                            "toxicOverload",
+                            "venomExecution"
+                        ].includes(id);
+
+                        const poisonSources = [
+                            "venomStrike",
+                            "deepCut",
+                            "infectiousWound",
+                            "venomousAmbush",
+                            "rapidReflexes"
+                        ];
+
+                        // Apply poison before attacks
+                        // that scale with existing stacks.
+
+                        if (
+                            poisonScaling &&
+                            affordableOthers.some(other =>
+                                poisonSources.includes(
+                                    other.data.id
+                                ) &&
+                                energy - getCardCost(other) >= cost
+                            )
+                        ) {
+                            score -= 25;
+                        }
+
+                        // Preserve energy for paid attacks
+                        // before consuming it via overcharge.
+
+                        if (overcharge > 0) {
+                            const paidFollowUps =
+                                affordableOthers.filter(other =>
+                                    getCardCost(other) > 0 &&
+                                    (!flying ||
+                                        poisonSources.includes(
+                                            other.data.id
+                                        ))
+                                );
+
+                            if (paidFollowUps.length > 0) {
+                                return -50;
+                            }
+
+                            score -= paidFollowUps.reduce(
+                                (sum, other) =>
+                                    sum + 25 +
+                                    getCardCost(other) * 8,
+                                0
+                            );
+                        }
+
+                        if (
+                            refreshNeeded &&
+                            addedPoison === 0 &&
+                            affordableOthers.some(other => {
+                                const otherId = other.data.id;
+
+                                return (
+                                    poisonSources.includes(otherId) ||
+                                    otherId === "toxicScratch" ||
+                                    otherId === "venomExecution" ||
+                                    (
+                                        otherId === "virulentStrike" &&
+                                        poison >= 4
+                                    ) ||
+                                    (
+                                        otherId === "toxicOverload" &&
+                                        poison >= 2
+                                    )
+                                );
+                            })
+                        ) {
+                            score -= Math.min(
+                                poison * 2,
+                                enemyHealth * 2
+                            );
+                        }
+
+                        return Math.max(0, score);
+                    }
+
                     function bunnyScore(c) {
                         const id = c.data.id;
                         const cost = getCardCost(c);
@@ -501,6 +2065,38 @@ async function testCombatRounds(w) {
 
                         const refresh = !enemy.poisonAddedThisRound
                             ? Math.min(100, poison * 3) : 0;
+
+                        if (enemy.flight) {
+                            switch (id) {
+                                case "venomStrike":
+                                    return 120 + refresh;
+                                case "infectiousWound":
+                                    return 130 + combo * 5 + refresh;
+                                case "venomousAmbush":
+                                    return 140 + refresh;
+                                case "toxicScratch":
+                                    return 90 + refresh +
+                                        (overcharge ? player.energy * 5 : 0);
+                                case "deepCut":
+                                case "rapidReflexes":
+                                case "venomExecution":
+                                    return 60 + refresh;
+                                case "virulentStrike":
+                                    return poison >= 4
+                                        ? 100 + poison * 2 + refresh
+                                        : -100;
+                                case "toxicOverload":
+                                    return Math.floor(poison / 2) +
+                                        (overcharge ? player.energy * 5 : 0) > 0
+                                        ? 110 + poison + refresh : -100;
+                                case "bloodRemedy":
+                                    return !player.withering &&
+                                        missing >= 5 && poison >= 20
+                                        ? 110 : -100;
+                                default:
+                                    return -100;
+                            }
+                        }
 
                         switch (id) {
                             case "venomStrike":
@@ -563,9 +2159,18 @@ async function testCombatRounds(w) {
                     }
 
                     const score =
-                        activeClassId === "bear" ? bearScore :
-                        activeClassId === "owl" ? owlScore :
-                        bunnyScore;
+                        activeClassId === "bear" ?
+                            (${experiencedPlayer}
+                                ? experiencedBearScore
+                                : bearScore) :
+                        activeClassId === "owl" ?
+                            (${experiencedPlayer}
+                                ? experiencedOwlScore
+                                : owlScore) :
+                        activeClassId === "bunny" &&
+                            ${experiencedPlayer}
+                                ? experiencedBunnyScore
+                                : bunnyScore;
 
                     card = playable
                         .filter(c => score(c) >= 0)
@@ -615,20 +2220,559 @@ async function testCombatRounds(w) {
 
         // End the turn through the normal discard interface.
         if (w.eval("combatPhase !== 'over'")) {
-            w.eval(`
+            const discardDecision = w.eval(`(() => {
                 if (combatPhase === "playerAction") {
                     openDiscardPhase();
                 }
 
                 if (combatPhase === "playerDiscard") {
-                    if (hand.length > 0) {
-                        toggleDiscardSelection(hand[0]);
-                        confirmDiscardPhase();
+                    if (!${strategicPlayer}) {
+                        // Preserve the original smoke-test behavior.
+                        if (hand.length > 0) {
+                            toggleDiscardSelection(hand[0]);
+                            confirmDiscardPhase();
+                        } else {
+                            skipDiscardPhase();
+                        }
                     } else {
-                        skipDiscardPhase();
+                        const missing =
+                            player.maxSanity - player.sanity;
+
+                        const armor = player.armor ?? 0;
+                        const insight = player.insight ?? 0;
+                        const poison = enemy.poison ?? 0;
+                        const bleed = enemy.bleed ?? 0;
+
+                        const priorities = {
+                            bear: {
+                                claw: 90,
+                                lacerate: 110,
+                                thickHide: armor < 30 ? 105 : 55,
+                                honeyFeast: missing >= 8 ? 110 : 45,
+                                maul: bleed > 0 ? 100 : 55,
+                                swipe: 35,
+                                bite: 50,
+                                unbreakable: 110,
+                                counterClaw: 95,
+                                crushingClaws: 85 + bleed * 3
+                            },
+                            owl: {
+                                patientHunter: insight <= 100 ? 100 : 45,
+                                heightenedSenses: insight <= 100 ? 95 : 45,
+                                predatoryVision: 90,
+                                wingGust: 85,
+                                featherVolley: 85 + insight * 0.3,
+                                silentPursuit: 90 + insight * 0.3,
+                                featherBarrage: 100 + insight * 0.4,
+                                fatalDescent: 110 + insight * 0.4,
+                                midnightHunt: 95 + missing,
+                                perfectForesight: 100
+                            },
+                            bunny: {
+                                venomStrike: 95,
+                                infectiousWound: 110,
+                                venomousAmbush: 115,
+                                toxicScratch: 90,
+                                deepCut: 85,
+                                rapidReflexes: 80,
+                                virulentStrike: 70 + poison,
+                                toxicOverload: 90 + poison,
+                                venomExecution: 110 + poison,
+                                bloodRemedy: missing >= 10 ? 100 : 50,
+                                quickStrike: 45,
+                                doubleKick: 55
+                            },
+                            wolf: {
+                                packFormation: 95,
+                                rallyingHowl: 100,
+                                alphasCommand: 110,
+                                callOfTheWild: 115,
+                                savageClaw: 95,
+                                swiftFang: 90,
+                                flankingAttack: 110,
+                                coordinatedStrike: 100,
+                                packTactics: 110,
+                                moonlitHunt: 120,
+                                packBond: missing >= 10 ? 110 : 40,
+                                unwaveringLoyalty:
+                                    missing >= 20 ? 120 : 45
+                            }
+                        };
+
+                        function retentionScore(c) {
+                            const id = c.data.id;
+
+                            if (c.type === "energy") {
+                                const amount =
+                                    c.data.energyProvided ?? 1;
+
+                                let value = amount * 40;
+                                const effect = c.data.effect;
+
+                                if (effect?.type === "restoreSanity") {
+                                    value += Math.min(
+                                        missing, effect.amount ?? 0
+                                    ) * 5;
+                                } else if (
+                                    effect?.type === "reduceNextEnemyAttack"
+                                ) {
+                                    value += 25;
+                                } else if (
+                                    effect?.type === "nextAttackDamage"
+                                ) {
+                                    value += (effect.amount ?? 0) * 3;
+                                } else if (effect) {
+                                    value += 10;
+                                }
+
+                                return value;
+                            }
+
+                            return priorities[activeClassId]?.[id] ?? 65;
+                        }
+
+                        const energyCards = hand
+                            .filter(c => c.type === "energy")
+                            .sort((a, b) =>
+                                retentionScore(b) - retentionScore(a));
+
+                        const combatCards = hand
+                            .filter(c => c.type === "combat")
+                            .sort((a, b) =>
+                                retentionScore(b) - retentionScore(a));
+
+                        const retained = new Set();
+
+                        const energyTarget = {
+                            bear: 3,
+                            owl: 5,
+                            bunny: 3,
+                            wolf: 5
+                        }[activeClassId] ?? 4;
+
+                        let retainedEnergy = 0;
+
+                        // Retain useful Energy while leaving draw space.
+                        for (const card of energyCards) {
+                            if (retainedEnergy >= energyTarget ||
+                                retained.size >= 3) break;
+
+                            retained.add(card);
+                            retainedEnergy +=
+                                card.data.energyProvided ?? 1;
+                        }
+
+                        // Retain up to three useful combat cards.
+                        let retainedCombat = 0;
+
+                        for (const card of combatCards) {
+                            if (retained.size >= 5 ||
+                                retainedCombat >= 3) break;
+
+                            if (retentionScore(card) < 55) continue;
+
+                            retained.add(card);
+                            retainedCombat++;
+                        }
+
+                        if (${experiencedPlayer}) {
+                            const nextEnergy = Math.min(
+                                MAX_ENERGY,
+                                Math.min(
+                                    player.energy ?? 0,
+                                    player.carryEnergy ?? 0
+                                ) + (player.nextRoundEnergy ?? 0)
+                            );
+
+                            const danger = Math.max(
+                                0, 65 - player.sanity - (player.armor ?? 0)
+                            );
+
+                            const nextBleed = Math.max(
+                                0, (enemy.bleed ?? 0) - 1
+                            );
+
+                            const nextPoison = enemy.poisonAddedThisRound
+                                ? enemy.poison ?? 0
+                                : 0;
+
+                            function subsetScore(cards) {
+                                const energies = cards.filter(
+                                    c => c.type === "energy"
+                                );
+
+                                const combats = cards.filter(
+                                    c => c.type === "combat"
+                                );
+
+                                if (
+                                    cards.length > 5 ||
+                                    energies.length > 3 ||
+                                    combats.length > 3
+                                ) return -Infinity;
+
+                                const ids = combats.map(c => c.data.id);
+
+                                const has = (...names) =>
+                                    names.some(id => ids.includes(id));
+
+                                const count = (...names) =>
+                                    ids.filter(id => names.includes(id)).length;
+
+                                const generated = energies.reduce(
+                                    (sum, c) =>
+                                        sum + (c.data.energyProvided ?? 0),
+                                    0
+                                );
+
+                                const available = Math.min(
+                                    MAX_ENERGY, nextEnergy + generated
+                                );
+
+                                let demand = combats.reduce(
+                                    (sum, c) =>
+                                        sum + (c.data.energyCost ?? 1),
+                                    0
+                                );
+
+                                if (activeClassId === "bunny") {
+                                    const ordered = [...combats].sort(
+                                        (a, b) =>
+                                            Number(!!a.data.comboDiscount) -
+                                            Number(!!b.data.comboDiscount)
+                                    );
+
+                                    let combo = energies.length;
+                                    demand = 0;
+
+                                    for (const c of ordered) {
+                                        demand += Math.max(
+                                            0,
+                                            (c.data.energyCost ?? 1) -
+                                            (c.data.comboDiscount ? combo : 0)
+                                        );
+
+                                        combo++;
+                                    }
+                                }
+
+                                demand = Math.max(
+                                    0,
+                                    demand - (player.nextCombatCostReduction ?? 0)
+                                );
+
+                                let value = 0;
+
+                                // Individual combat card utility.
+                                for (const c of combats) {
+                                    value += Math.min(
+                                        100, retentionScore(c)
+                                    ) * 0.45;
+                                }
+
+                                // Match retained energy to combat demand.
+                                const usefulEnergy = Math.min(
+                                    generated,
+                                    Math.max(0, demand - nextEnergy)
+                                );
+
+                                value += usefulEnergy * 18;
+
+                                value += Math.min(
+                                    2, Math.max(0, generated - usefulEnergy)
+                                ) * 8;
+
+                                value -= Math.max(
+                                    0, demand - available
+                                ) * 18;
+
+                                value -= Math.max(
+                                    0, generated + nextEnergy - MAX_ENERGY
+                                ) * 15;
+
+                                let healingBudget = missing;
+
+                                for (const c of energies) {
+                                    const effect = c.data.effect;
+
+                                    if (!effect) continue;
+
+                                    if (
+                                        effect.type === "restoreSanity" &&
+                                        !player.withering
+                                    ) {
+                                        const healing = Math.min(
+                                            healingBudget, effect.amount ?? 0
+                                        );
+
+                                        value += healing *
+                                            (1.5 + danger / 40);
+
+                                        healingBudget -= healing;
+                                    }
+
+                                    if (
+                                        effect.type === "reduceNextEnemyAttack"
+                                    ) {
+                                        value += (effect.amount ?? 0) *
+                                            (1 + danger / 50);
+                                    }
+
+                                    if (
+                                        effect.type === "nextAttackDamage" &&
+                                        combats.length
+                                    ) {
+                                        value += effect.amount ?? 0;
+                                    }
+                                }
+
+                                const affordable = demand <= available;
+
+                                let synergy = 0;
+
+                                // BEAR: Bleed, armor and sustained combat.
+                                if (activeClassId === "bear") {
+                                    const source = has("claw", "lacerate");
+
+                                    const payoff = has(
+                                        "maul", "crushingClaws"
+                                    );
+
+                                    if (source && payoff)
+                                        synergy += 24;
+
+                                    if (nextBleed > 0 && payoff)
+                                        synergy += Math.min(
+                                            18, nextBleed * 3
+                                        );
+
+                                    if (
+                                        has("charge", "primalFury") &&
+                                        combats.length > 1
+                                    ) synergy += 14;
+
+                                    if (
+                                        has(
+                                            "thickHide", "bearHug",
+                                            "unbreakable", "counterClaw"
+                                        )
+                                    ) synergy += danger * 0.35;
+
+                                    if (
+                                        has("honeyFeast", "winterSlumber") &&
+                                        !player.withering
+                                    ) synergy += Math.min(
+                                        missing, 20
+                                    ) * 0.6;
+                                }
+
+                                // OWL: Insight and compatible finishers.
+                                if (activeClassId === "owl") {
+                                    const insight = player.insight ?? 0;
+
+                                    const setup = has(
+                                        "wingGust",
+                                        "patientHunter",
+                                        "predatoryVision",
+                                        "heightenedSenses",
+                                        "perfectForesight"
+                                    );
+
+                                    const fourCost = combats.some(
+                                        c => (c.data.energyCost ?? 0) >= 4
+                                    );
+
+                                    const threeCost = combats.some(
+                                        c => c.data.energyCost === 3
+                                    );
+
+                                    if (
+                                        setup &&
+                                        (fourCost ||
+                                            (threeCost && insight <= 100))
+                                    ) synergy += 30;
+
+                                    if (fourCost && insight > 0)
+                                        synergy += Math.min(
+                                            30, insight * 0.2
+                                        );
+
+                                    if (
+                                        insight > 100 &&
+                                        threeCost && !fourCost
+                                    ) synergy -= 20;
+
+                                    if (setup && !threeCost && !fourCost)
+                                        synergy -= 8;
+                                }
+
+                                // RABBIT: Poison refresh and combo sequencing.
+                                if (activeClassId === "bunny") {
+                                    const refresh = has(
+                                        "toxicScratch", "venomStrike",
+                                        "deepCut", "infectiousWound",
+                                        "venomousAmbush", "rapidReflexes",
+                                        "virulentStrike", "toxicOverload",
+                                        "venomExecution"
+                                    );
+
+                                    const payoff = has(
+                                        "toxicSlash", "virulentStrike",
+                                        "bloodRemedy", "toxicOverload",
+                                        "venomExecution"
+                                    );
+
+                                    if (refresh && payoff && combats.length > 1)
+                                        synergy += 24;
+
+                                    if (refresh && nextPoison > 0)
+                                        synergy += Math.min(
+                                            35, nextPoison * 1.5
+                                        );
+
+                                    const discounted = combats.filter(
+                                        c => c.data.comboDiscount
+                                    ).length;
+
+                                    if (discounted && cards.length > 1)
+                                        synergy += discounted * 8;
+
+                                    if (
+                                        combats.some(c => c.data.overcharge) &&
+                                        combats.length > 1
+                                    ) synergy += 8;
+                                }
+
+                                // WOLF: Rebuild packmates each round.
+                                if (activeClassId === "wolf") {
+                                    const setups = count(
+                                        "packFormation", "rallyingHowl",
+                                        "alphasCommand", "callOfTheWild"
+                                    );
+
+                                    const attacks = count(
+                                        "fangStrike", "swiftFang",
+                                        "savageClaw", "coordinatedStrike",
+                                        "huntingGrounds", "flankingAttack",
+                                        "predatoryInstinct", "packTactics",
+                                        "moonlitHunt"
+                                    );
+
+                                    const healingPayoff =
+                                        missing >= 10 &&
+                                        !player.withering &&
+                                        has("packBond", "unwaveringLoyalty");
+
+                                    if (setups && attacks)
+                                        synergy += 24 +
+                                            Math.min(20, attacks * 8);
+
+                                    if (setups && !attacks && !healingPayoff)
+                                        synergy -= setups * 15;
+
+                                    if (setups && healingPayoff)
+                                        synergy += Math.min(missing, 20);
+
+                                    if (
+                                        has("packFormation") &&
+                                        has("flankingAttack", "huntingGrounds")
+                                    ) synergy += 12;
+                                }
+
+                                value += synergy *
+                                    (affordable ? 1 : 0.35);
+
+                                // Opportunity cost of retaining instead of drawing.
+                                value -= cards.length * 25;
+
+                                const duplicates = new Map();
+
+                                for (const id of ids) {
+                                    duplicates.set(
+                                        id, (duplicates.get(id) ?? 0) + 1
+                                    );
+                                }
+
+                                for (const copies of duplicates.values()) {
+                                    value -= Math.max(
+                                        0, copies - 1
+                                    ) * 10;
+                                }
+
+                                return value;
+                            }
+
+                            let best = [];
+                            let bestScore = 0;
+
+                            // Evaluate every visible subset.
+                            for (
+                                let mask = 1;
+                                mask < (1 << hand.length);
+                                mask++
+                            ) {
+                                const candidate = hand.filter(
+                                    (_, i) => mask & (1 << i)
+                                );
+
+                                const score = subsetScore(candidate);
+
+                                if (
+                                    score > bestScore ||
+                                    (
+                                        score === bestScore &&
+                                        candidate.length < best.length
+                                    )
+                                ) {
+                                    best = candidate;
+                                    bestScore = score;
+                                }
+                            }
+
+                            retained.clear();
+
+                            for (const c of best)
+                                retained.add(c);
+
+                            retainedEnergy = best.reduce(
+                                (sum, c) => sum + (
+                                    c.type === "energy"
+                                        ? c.data.energyProvided ?? 0
+                                        : 0
+                                ),
+                                0
+                            );
+                        }
+
+                        const chosen = hand.filter(
+                            card => !retained.has(card)
+                        );
+
+                        for (const card of chosen) {
+                            toggleDiscardSelection(card);
+                        }
+
+                        const decision = {
+                            retained: hand.filter(c => retained.has(c))
+                                .map(c => c.data.id),
+                            discarded: chosen.map(c => c.data.id),
+                            retainedEnergy
+                        };
+
+                        if (chosen.length > 0) {
+                            confirmDiscardPhase();
+                        } else {
+                            skipDiscardPhase();
+                        }
+
+                        return decision;
                     }
                 }
-            `);
+            })()`);
+
+            if (discardDecision) {
+                report.discardDecision = discardDecision;
+            }
 
             await until(w,
                 `(${ROUND_READY}) || combatPhase === 'over'`,
@@ -662,8 +2806,58 @@ async function testCombatRounds(w) {
     return rounds;
 }
 
-async function testMatchup(classId, bossId, seed) {
-    const frame = document.createElement("iframe");
+async function testMatchup(
+    classId, bossId, seed, minionId = null, corruption = null,
+    deckVariant = "original",
+    playerStrategy = "legacy",
+    bossSanityOverride = null,
+    balanceModifiers = null
+) {
+    assert(
+        ["legacy", "inexperienced", "experienced"].includes(playerStrategy),
+        "Unknown player strategy"
+    );
+
+    assert(
+        playerStrategy === "legacy" || FULL_ENCOUNTER,
+        "Alternative strategies require full encounters"
+    );
+
+    const query = new URLSearchParams(window.location.search);
+    const reuse = query.get("simulation") === "fast" &&
+                  query.get("reuse") === "true";
+
+    assert(
+        ["original", "bearExperimental"].includes(deckVariant),
+        "Unknown deck variant"
+    );
+
+    assert(
+        deckVariant === "original" ||
+        (reuse && classId === "bear"),
+        "Experimental deck requires accelerated Bear simulation"
+    );
+
+    assert(
+        bossSanityOverride === null ||
+        (reuse && !minionId &&
+         Number.isSafeInteger(bossSanityOverride) &&
+         bossSanityOverride > 0 &&
+         bossSanityOverride <= 100000),
+        "Invalid boss sanity override"
+    );
+
+    assert(
+        balanceModifiers === null || reuse,
+        "Balance modifiers require accelerated simulation"
+    );
+
+    const existingFrame = reuse
+        ? $("preview").querySelector("iframe")
+        : null;
+
+    const frame = existingFrame ||
+        document.createElement("iframe");
 
     const params = new URLSearchParams({
         boss: bossId,
@@ -671,16 +2865,57 @@ async function testMatchup(classId, bossId, seed) {
         testClass: classId
     });
 
-    frame.src = "combat/combat_testing.html?" + params.toString();
-    $("preview").replaceChildren(frame);
+    if (new URLSearchParams(window.location.search)
+        .get("simulation") === "fast") {
+        params.set("simulation", "fast");
+    }
+
+    if (minionId) {
+        assert([0.25, 0.5, 0.75].includes(corruption),
+            "Invalid minion corruption");
+
+        params.delete("boss");
+        params.set("minion", minionId);
+        params.set("corruption", String(corruption));
+    }
+
+    if (!existingFrame) {
+        if (query.get("telemetry") === "true") {
+            params.set("telemetry", "true");
+        }
+        frame.src = "combat/combat_testing.html?" + params.toString();
+        $("preview").replaceChildren(frame);
+    }
 
     const w = frame.contentWindow;
+
+    if (existingFrame) {
+        w.resetSimulationBattle(
+            classId, bossId, seed, minionId, corruption, deckVariant,
+            bossSanityOverride, balanceModifiers
+        );
+    }
 
     await until(w,
         "typeof player !== 'undefined' && !!player && " +
         "combatPhase === 'playerAction' && !busy && " +
         "cardsToDeal === 0 && effects.length === 0"
     );
+
+    if (!existingFrame &&
+        (deckVariant !== "original" ||
+         bossSanityOverride !== null ||
+         balanceModifiers !== null)) {
+        w.resetSimulationBattle(
+            classId, bossId, seed, minionId, corruption, deckVariant,
+            bossSanityOverride, balanceModifiers
+        );
+
+        await until(w,
+            "combatPhase === 'playerAction' && !busy && " +
+            "cardsToDeal === 0 && effects.length === 0"
+        );
+    }
 
     const state = w.eval(`(() => {
         const cards = [...hand, ...deck, ...board, ...discard];
@@ -702,13 +2937,47 @@ async function testMatchup(classId, bossId, seed) {
             ).map(c => c.name),
             starterMatches:
                 cards.map(c => c.data.id).sort().join("|") ===
-                createStarterDeck(activeClassId).cards.sort().join("|"),
+                (${deckVariant === "bearExperimental"
+                    ? "createExperimentalBearDeck()"
+                    : "createStarterDeck(activeClassId)"})
+                    .cards.sort().join("|"),
             deckError
         };
     })()`);
 
     assert(state.classId === classId, "Incorrect player class");
     assert(state.bossId === bossId, "Incorrect boss");
+
+    if (minionId) {
+        state.minion = w.eval(`({
+            id: activeMinion?.id,
+            name: enemy.name,
+            isMinion: Boolean(enemy.isPathMinion),
+            sanity: enemy.sanity,
+            maxSanity: enemy.maxSanity,
+            effectScale: enemy.effectScale,
+            damageMultiplier: enemy.damageMultiplier,
+            incomingEffectScale: player.incomingEffectScale
+        })`);
+
+        assert(state.minion.id === minionId,
+            "Incorrect minion identity");
+        assert(state.minion.isMinion,
+            "Enemy is not a minion");
+        assert(state.minion.sanity === 150,
+            "Incorrect starting minion Sanity");
+        assert(state.minion.maxSanity === 150,
+            "Incorrect maximum minion Sanity");
+        assert(state.minion.effectScale === corruption,
+            "Incorrect minion effect scale");
+        assert(state.minion.damageMultiplier === corruption,
+            "Incorrect minion damage multiplier");
+        assert(state.minion.incomingEffectScale === corruption,
+            "Incorrect player incoming effect scale");
+    } else {
+        assert(w.eval("!enemy.isPathMinion && !activeMinion"),
+            "Minion state leaked into boss encounter");
+    }
     assert(!state.deckError, "Deck validation failed");
     assert(state.hand === 7, "Expected seven starting cards");
     assert(state.deck === 33, "Expected 33 remaining cards");
@@ -719,7 +2988,124 @@ async function testMatchup(classId, bossId, seed) {
     assert(state.starterMatches, "Starter deck contents differ");
     assert(state.sanity === state.maxSanity, "Incorrect starting Sanity");
 
-    state.rounds = await testCombatRounds(w);
+    state.rounds = await testCombatRounds(
+        w, playerStrategy
+    );
+
+    if (w.eval(
+        "typeof CombatTelemetry !== 'undefined' && " +
+        "CombatTelemetry.isActive()"
+    )) {
+        state.telemetry = w.eval(`(() => {
+            const snapshot = CombatTelemetry.snapshot();
+
+            if (player.classId === "owl") {
+                snapshot.counters["player.insightRemaining"] =
+                    player.insight ?? 0;
+
+                snapshot.counters["player.insightPreservationRemaining"] =
+                    player.preserveInsight ? 1 : 0;
+            }
+
+            if (player.classId === "bunny") {
+                snapshot.counters["player.comboRemaining"] =
+                    player.combo ?? 0;
+
+                snapshot.counters["enemy.poisonRemaining"] =
+                    enemy.poison ?? 0;
+
+                snapshot.counters["enemy.poisonRefreshPending"] =
+                    enemy.poisonAddedThisRound ? 1 : 0;
+            }
+
+            if (player.classId === "wolf") {
+                snapshot.counters["player.packmateChanceRemaining"] =
+                    player.packmateChance ?? 0;
+
+                snapshot.counters["player.packmateDamageRemaining"] =
+                    player.packmateDamage ?? 0;
+            }
+
+            snapshot.counters["enemy.energyRemaining"] =
+                enemy.energy ?? 0;
+
+            snapshot.counters["enemy.deferredEnergyRemaining"] =
+                enemy.nextTurnEnergy ?? 0;
+
+            if (enemyHandState) {
+                snapshot.counters["enemy.handRemaining"] =
+                    enemyHandState.hand.length;
+
+                snapshot.counters["enemy.drawPileRemaining"] =
+                    enemyHandState.drawPile.length;
+
+                snapshot.counters["enemy.discardRemaining"] =
+                    enemyHandState.discard.length;
+
+                snapshot.counters["enemy.totalCardsRemaining"] =
+                    enemyHandTotal(enemyHandState);
+            }
+
+            snapshot.counters["player.decayRemaining"] =
+                player.decay ?? 0;
+
+            snapshot.counters["enemy.exhaustionRemaining"] =
+                enemy.exhaustion ?? 0;
+
+            snapshot.counters["enemy.pendingExhaustionRemaining"] =
+                enemy.pendingExhaustion ?? 0;
+
+            snapshot.counters["enemy.temporaryExhaustionRemaining"] =
+                enemy.temporaryExhaustion ?? 0;
+
+            snapshot.counters["player.witheringRemaining"] =
+                Number(!!player.withering);
+
+            snapshot.counters["enemy.witheringRemaining"] =
+                Number(!!enemy.withering);
+
+            snapshot.counters["enemy.spikesRemaining"] =
+                enemy.spikes ?? 0;
+
+            snapshot.counters["enemy.spikeCapacityRemaining"] =
+                enemy.spikeAbsorptionRemaining ?? 0;
+
+            snapshot.counters["enemy.corruptedSpikesRemaining"] =
+                enemy.corruptedSpikes ?? 0;
+
+            snapshot.counters["player.corruptionRemaining"] =
+                player.corruption ?? 0;
+
+            snapshot.counters["enemy.flightRemaining"] =
+                Number(!!enemy.flight);
+
+            snapshot.counters["enemy.greedRemaining"] =
+                Number(!!enemy.greed);
+
+            snapshot.counters["player.leechingPoisonRemaining"] =
+                player.leechingPoison ?? 0;
+
+            snapshot.counters["enemy.birdDamageBonusRemaining"] =
+                enemy.nextCombatDamageBonus ?? 0;
+
+            snapshot.counters["enemy.birdHealingBonusRemaining"] =
+                enemy.nextCombatHealingBonus ?? 0;
+
+            snapshot.counters["enemy.leechingPoisonBonusRemaining"] =
+                enemy.nextCombatPoisonBonus ?? 0;
+
+            snapshot.counters["enemy.wolfInstabilityRemaining"] =
+                enemy.instability ?? 0;
+
+            snapshot.counters["enemy.wolfShiftEntriesRemaining"] =
+                (enemy.replicationShifts ?? []).length;
+
+            snapshot.counters["enemy.wolfReplicationInProgress"] =
+                Number(!!enemy.replicationInProgress);
+
+            return snapshot;
+        })()`);
+    }
     state.finalState = combatSnapshot(w);
 
     state.outcome = state.finalState.phase === "over"
@@ -873,7 +3259,10 @@ async function runTests() {
                               ` | ${limits} round limits`
                             : "");
 
-                    await sleep(500);
+                    await sleep(
+                        new URLSearchParams(window.location.search)
+                            .get("simulation") === "fast" ? 0 : 500
+                    );
                 }
 
                 cell.textContent =

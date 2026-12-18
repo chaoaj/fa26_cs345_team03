@@ -1,0 +1,62 @@
+{
+  "results": [
+    {
+      "Boss": "corruptedBear",
+      "Expected": 1,
+      "Actual": 1,
+      "BaseDamage": 100,
+      "ScaledDamage": 100,
+      "Status": "PASS"
+    },
+    {
+      "Boss": "corruptedOwl",
+      "Expected": 1,
+      "Actual": 1,
+      "BaseDamage": 100,
+      "ScaledDamage": 100,
+      "Status": "PASS"
+    },
+    {
+      "Boss": "corruptedDeer",
+      "Expected": 1,
+      "Actual": 1,
+      "BaseDamage": 100,
+      "ScaledDamage": 100,
+      "Status": "PASS"
+    },
+    {
+      "Boss": "corruptedRabbit",
+      "Expected": 1,
+      "Actual": 1,
+      "BaseDamage": 100,
+      "ScaledDamage": 100,
+      "Status": "PASS"
+    },
+    {
+      "Boss": "corruptedSpikyBeast",
+      "Expected": 1.75,
+      "Actual": 1.75,
+      "BaseDamage": 100,
+      "ScaledDamage": 175,
+      "Status": "PASS"
+    },
+    {
+      "Boss": "corruptedBird",
+      "Expected": 1.5,
+      "Actual": 1.5,
+      "BaseDamage": 100,
+      "ScaledDamage": 150,
+      "Status": "PASS"
+    },
+    {
+      "Boss": "corruptedWolf",
+      "Expected": 1,
+      "Actual": 1,
+      "BaseDamage": 100,
+      "ScaledDamage": 100,
+      "Status": "PASS"
+    }
+  ],
+  "minionScalesPreserved": true,
+  "standaloneScalePreserved": true
+}

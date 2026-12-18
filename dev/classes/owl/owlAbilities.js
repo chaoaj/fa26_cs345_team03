@@ -3,6 +3,13 @@ function owlGain(p,n) {
   const before = p.insight ?? 0;
   p.insight = before + n;
 
+  recordSharedCombatMetric(p, "insightGenerated", n);
+  recordSharedCombatMetric(p, "insightGenerationEvents", 1);
+
+  if (before <= 100 && p.insight > 100) {
+    recordSharedCombatMetric(p, "insightThresholdCrossings", 1);
+  }
+
   if (typeof emitAchievementEvent === "function") {
     emitAchievementEvent("insightGenerated", {
       actor: p,
@@ -15,11 +22,39 @@ function owlHit(p,t,n,cost) {
   const insight=p.insight??0;
   const eligible=cost>=4 || (cost===3 && insight<=100);
   let bonus=0;
+  if (!eligible && insight > 0) {
+    recordSharedCombatMetric(p, "insightIneligibleAttacks", 1);
+
+    if (cost === 3 && insight > 100) {
+      recordSharedCombatMetric(p, "insightBlockedThreeCost", 1);
+    }
+  }
+
   if(eligible) {
+    if (insight > 0) {
+      recordSharedCombatMetric(p, "insightEmpoweredAttacks", 1);
+      recordSharedCombatMetric(p, "insightPercentageApplied", insight);
+
+      if (insight > 100) {
+        recordSharedCombatMetric(p, "insightHighPowerAttacks", 1);
+      }
+    }
+
     bonus=insight; // percentage bonus, added to other damage percentages
-    if(p.preserveInsight) p.preserveInsight=false;
+    if(p.preserveInsight) {
+      p.preserveInsight=false;
+
+      recordSharedCombatMetric(p, "insightPreservationUses", 1);
+      recordSharedCombatMetric(p, "insightPreserved", insight);
+    }
     else {
       p.insight = 0;
+
+      recordSharedCombatMetric(p, "insightConsumed", insight);
+
+      if (insight > 0) {
+        recordSharedCombatMetric(p, "insightConsumptionEvents", 1);
+      }
 
       if (typeof emitAchievementEvent === "function") {
         emitAchievementEvent("insightConsumed", {
@@ -29,7 +64,7 @@ function owlHit(p,t,n,cost) {
       }
     }
   }
-  return bearAttack(p,t,n,bonus);
+  return bearAttack(p,t,n,bonus,"insight");
 }
 
 function owlRazorFeathers(p,t,c={combo:0,overcharge:0}) {
@@ -89,7 +124,14 @@ function owlMidnightHunt(p,t,c={combo:0,overcharge:0}) {
 }
 
 function owlPerfectForesight(p,t,c={combo:0,overcharge:0}) {
-  if((p.insight??0)<100) owlGain(p,100); p.preserveInsight=true;
+  recordSharedCombatMetric(p, "perfectForesightActivations", 1);
+
+  if (p.preserveInsight) {
+    recordSharedCombatMetric(p, "insightPreservationReplaced", 1);
+  }
+
+  if((p.insight??0)<100) owlGain(p,100);
+  p.preserveInsight=true;
 }
 
 const OwlAbilities = {

@@ -41,6 +41,10 @@ function corruptedDeerDealDamage(target, amount) {
 function corruptedDeerCombatDamage(boss, target, amount) {
   const bonus = boss.nextCombatDamageBonus ?? 0;
 
+  recordSharedCombatMetric(
+    boss, "deerDamageBonusConsumed", bonus
+  );
+
   boss.nextCombatDamageBonus = 0;
 
   return corruptedDeerDealDamage(target, amount + bonus);
@@ -73,12 +77,30 @@ function corruptedDeerRestoreSanity(target, amount) {
 // ==================================================
 
 function corruptedDeerApplyWithering(target) {
+  recordSharedCombatMetric(
+    target, "witheringApplications", 1
+  );
+
+  recordSharedCombatMetric(
+    target,
+    target.withering
+      ? "witheringRefreshes"
+      : "witheringActivations",
+    1
+  );
+
   target.withering = true;
   target.witheringTurns = 1;
 }
 
 
 function corruptedDeerRemoveWithering(target) {
+  if (target.withering) {
+    recordSharedCombatMetric(
+      target, "witheringRemovals", 1
+    );
+  }
+
   target.withering = false;
   target.witheringTurns = 0;
 }
@@ -107,12 +129,57 @@ function resolveCorruptedWithering(target) {
 function corruptedDeerAttemptHealing(boss, target, amount) {
 
   // Self-healing is only possible with Withering.
+  recordSharedCombatMetric(
+    boss, "corruptedHealingAttempts", 1
+  );
+
+  recordSharedCombatMetric(
+    boss, "corruptedHealingBaseAmount", amount
+  );
+
   if (boss === target && boss.withering) {
-    return corruptedDeerRestoreSanity(boss, amount);
+    const restored = corruptedDeerRestoreSanity(boss, amount);
+
+    recordSharedCombatMetric(
+      boss, "corruptedSelfHealingAllowed", 1
+    );
+
+    recordSharedCombatMetric(
+      boss, "corruptedSelfHealingReceived", restored
+    );
+
+    return restored;
   }
 
+  const sanityBefore = target.sanity;
+  const armorBefore = target.armor ?? 0;
+
   // Otherwise, healing damages its intended target.
-  return -corruptedDeerDealDamage(target, amount);
+  const damage = corruptedDeerDealDamage(target, amount);
+
+  recordSharedCombatMetric(
+    boss,
+    boss === target
+      ? "corruptedSelfHealingFailed"
+      : "corruptedOffensiveHealing",
+    1
+  );
+
+  recordSharedCombatMetric(
+    target, "corruptedHealingDamageAttempted", damage
+  );
+
+  recordSharedCombatMetric(
+    target, "corruptedHealingSanityDamage",
+    Math.max(0, sanityBefore - target.sanity)
+  );
+
+  recordSharedCombatMetric(
+    target, "corruptedHealingArmorAbsorbed",
+    Math.max(0, armorBefore - (target.armor ?? 0))
+  );
+
+  return -damage;
 }
 
 
@@ -259,6 +326,10 @@ function corruptedDeerHollowSpirit(boss, target) {
 
   boss.nextCombatDamageBonus =
     (boss.nextCombatDamageBonus ?? 0) + 5;
+
+  recordSharedCombatMetric(
+    boss, "deerDamageBonusGenerated", 5
+  );
 }
 
 
@@ -266,7 +337,18 @@ function corruptedDeerBlightedEssence(boss, target) {
   boss.energy = (boss.energy ?? 0) + 2;
 
   if (target.withering) {
+    const sanityBefore = target.sanity;
+
     corruptedDeerDealDamage(target, 5);
+
+    recordSharedCombatMetric(
+      boss, "witheringEnergyTriggers", 1
+    );
+
+    recordSharedCombatMetric(
+      target, "witheringEnergySanityDamage",
+      Math.max(0, sanityBefore - target.sanity)
+    );
   }
 }
 
@@ -297,6 +379,11 @@ const CorruptedDeerEnergyAbilities = {
 // ==================================================
 
 function resetCorruptedDeerTurnEffects(boss) {
+  recordSharedCombatMetric(
+    boss, "deerDamageBonusExpired",
+    boss.nextCombatDamageBonus ?? 0
+  );
+
   boss.nextCombatDamageBonus = 0;
 }
 

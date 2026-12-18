@@ -110,10 +110,27 @@ function corruptedWolfApplyInstability(boss, rarity) {
     instability = 2;
   }
 
+  const previousInstability = boss.instability ?? 0;
+
   boss.instability = Math.max(
     boss.instability ?? 0,
     instability
   );
+
+  recordSharedCombatMetric(
+    boss, "wolfInstabilityGenerated",
+    boss.instability - previousInstability
+  );
+
+  if (instability > 0) {
+    recordSharedCombatMetric(
+      boss, "wolfInstabilityApplications", 1
+    );
+
+    recordSharedCombatMetric(
+      boss, "wolfInstabilityRarity." + rarity, 1
+    );
+  }
 
   return boss.instability;
 }
@@ -138,6 +155,19 @@ function corruptedWolfAddReplicationShift(
     to,
     amount
   });
+
+  recordSharedCombatMetric(
+    boss, "wolfShiftEvents", 1
+  );
+
+  recordSharedCombatMetric(
+    boss, "wolfShiftRequested", amount
+  );
+
+  recordSharedCombatMetric(
+    boss, "wolfShiftRequested." + from + "." + to,
+    amount
+  );
 }
 
 
@@ -278,9 +308,31 @@ function corruptedWolfReplicate(
   nativeCard,
   random = Math.random
 ) {
+  recordSharedCombatMetric(
+    boss, "wolfReplicationAttempts", 1
+  );
+
   if (!corruptedWolfCanReplicate(boss)) {
+    recordSharedCombatMetric(
+      boss, "wolfReplicationBlocked", 1
+    );
+
+    if (boss.replicationInProgress) {
+      recordSharedCombatMetric(
+        boss, "wolfReplicationRecursionBlocked", 1
+      );
+    } else {
+      recordSharedCombatMetric(
+        boss, "wolfReplicationInstabilityBlocked", 1
+      );
+    }
+
     return null;
   }
+
+  recordSharedCombatMetric(
+    boss, "wolfReplicationEligible", 1
+  );
 
   const sources = getCorruptedWolfReplicationSources();
 
@@ -291,14 +343,51 @@ function corruptedWolfReplicate(
 
   const source = sources[sourceIndex];
 
+  recordSharedCombatMetric(
+    boss, "wolfSourceSelected." + source.definition.id, 1
+  );
+
+  for (const candidate of sources) {
+    recordSharedCombatMetric(
+      boss,
+      "wolfSourceExpected." + candidate.definition.id,
+      1 / sources.length
+    );
+  }
+
   const weights = getCorruptedWolfReplicationWeights(
     boss,
     nativeCard
   );
 
+  for (const rarity of [
+    "common", "rare", "epic", "legendary"
+  ]) {
+    recordSharedCombatMetric(
+      boss,
+      "wolfRarityExpected." + rarity,
+      weights[rarity] / 100
+    );
+
+    recordSharedCombatMetric(
+      boss,
+      "wolfRarityBaseExpected." + rarity,
+      nativeCard.replicationWeights[rarity] / 100
+    );
+  }
+
+  recordSharedCombatMetric(
+    boss, "wolfShiftEvaluations",
+    (boss.replicationShifts ?? []).length
+  );
+
   const rolledRarity = corruptedWolfRollRarity(
     weights,
     random
+  );
+
+  recordSharedCombatMetric(
+    boss, "wolfRarityRolled." + rolledRarity, 1
   );
 
   const card = corruptedWolfSelectAbility(
@@ -308,10 +397,36 @@ function corruptedWolfReplicate(
   );
 
   if (!card) {
+    recordSharedCombatMetric(
+      boss, "wolfReplicationNoAbility", 1
+    );
+
     return null;
   }
 
+  recordSharedCombatMetric(
+    boss, "wolfReplicationSelected", 1
+  );
+
+  recordSharedCombatMetric(
+    boss, "wolfRaritySelected." + card.rarity, 1
+  );
+
+  if (card.rarity !== rolledRarity) {
+    recordSharedCombatMetric(
+      boss, "wolfRarityFallbacks", 1
+    );
+
+    recordSharedCombatMetric(
+      boss,
+      "wolfRarityFallback." + rolledRarity + "." + card.rarity,
+      1
+    );
+  }
+
   const previousSanity = target.sanity ?? 0;
+  const previousArmor = target.armor ?? 0;
+  const previousBossSanity = boss.sanity ?? 0;
 
   const canResolve =
     corruptedWolfCanResolveInheritedAbility(
@@ -358,6 +473,59 @@ function corruptedWolfReplicate(
     instability: boss.instability
   };
 
+  recordSharedCombatMetric(
+    boss, "wolfReplicationsCompleted", 1
+  );
+
+  recordSharedCombatMetric(
+    boss,
+    canResolve
+      ? "wolfInheritedEffectsExecuted"
+      : "wolfInheritedEffectsBlocked",
+    1
+  );
+
+  recordSharedCombatMetric(
+    boss, "wolfInheritedSanityDamage", damage
+  );
+
+  recordSharedCombatMetric(
+    boss, "wolfInheritedNetArmorLost",
+    Math.max(0, previousArmor - (target.armor ?? 0))
+  );
+
+  recordSharedCombatMetric(
+    boss, "wolfInheritedNetHealing",
+    Math.max(0, (boss.sanity ?? 0) - previousBossSanity)
+  );
+
+  recordSharedCombatMetric(
+    boss, "wolfInheritedNetSelfDamage",
+    Math.max(0, previousBossSanity - (boss.sanity ?? 0))
+  );
+
+  if (
+    typeof CombatTelemetry !== "undefined" &&
+    CombatTelemetry.isActive() &&
+    typeof enemy !== "undefined" &&
+    boss === enemy
+  ) {
+    CombatTelemetry.recordAbility(
+      "inherited:" + source.definition.id + ":" + card.id,
+      {
+        damage,
+        executed: Number(canResolve),
+        blocked: Number(!canResolve),
+        healing: Math.max(
+          0, (boss.sanity ?? 0) - previousBossSanity
+        ),
+        selfDamage: Math.max(
+          0, previousBossSanity - (boss.sanity ?? 0)
+        )
+      }
+    );
+  }
+
   boss.lastReplicatedAbility = result;
 
   return result;
@@ -377,6 +545,10 @@ function corruptedWolfExecuteCombat(
   boss.lastReplicatedAbility = null;
 
   if (!corruptedWolfCanAttack(boss)) {
+    recordSharedCombatMetric(
+      boss, "wolfNativeAttacksBlocked", 1
+    );
+
     return 0;
   }
 
@@ -388,11 +560,41 @@ function corruptedWolfExecuteCombat(
 
   const previousSanity = target.sanity ?? 0;
 
-  corruptedWolfDealDamage(
+  const previousArmor = target.armor ?? 0;
+
+  const attemptedDamage = corruptedWolfDealDamage(
     boss,
     target,
     card.damage
   );
+
+  recordSharedCombatMetric(
+    boss, "wolfNativeAttacks", 1
+  );
+
+  recordSharedCombatMetric(
+    boss, "wolfNativeBaseDamage", card.damage
+  );
+
+  recordSharedCombatMetric(
+    boss, "wolfNativeAttemptedDamage", attemptedDamage
+  );
+
+  recordSharedCombatMetric(
+    boss, "wolfNativeSanityDamage",
+    Math.max(0, previousSanity - target.sanity)
+  );
+
+  recordSharedCombatMetric(
+    boss, "wolfNativeArmorAbsorbed",
+    Math.max(0, previousArmor - (target.armor ?? 0))
+  );
+
+  if (target.sanity <= 0) {
+    recordSharedCombatMetric(
+      boss, "wolfNativeLethalAttacks", 1
+    );
+  }
 
   // Do not replicate after defeating the player.
   if (target.sanity > 0) {
@@ -588,6 +790,12 @@ function beginCorruptedWolfTurn(boss) {
   boss.instabilityAtTurnStart =
     boss.instability ?? 0;
 
+  recordSharedCombatMetric(
+    boss,
+    "wolfTurnsAtInstability." + boss.instabilityAtTurnStart,
+    1
+  );
+
   boss.witheringActiveAtTurnStart =
     !!boss.withering;
 
@@ -602,6 +810,15 @@ function endCorruptedWolfTurn(boss) {
   // Expire Instability only if it was active
   // before this turn began.
   if (boss.instabilityAtTurnStart > 0) {
+    recordSharedCombatMetric(
+      boss, "wolfInstabilityExpired",
+      boss.instability ?? 0
+    );
+
+    recordSharedCombatMetric(
+      boss, "wolfInstabilityExpirationEvents", 1
+    );
+
     boss.instability = 0;
   }
 
@@ -626,6 +843,11 @@ function endCorruptedWolfTurn(boss) {
   resetCorruptedRabbitTurnEffects(boss);
 
   // Clear native Wolf modifiers.
+  recordSharedCombatMetric(
+    boss, "wolfShiftEntriesCleared",
+    (boss.replicationShifts ?? []).length
+  );
+
   boss.replicationShifts = [];
   boss.replicationInProgress = false;
   boss.energy = 0;

@@ -52,6 +52,16 @@ function corruptedRabbitApplyPoison(target, amount) {
   target.leechingPoison =
     (target.leechingPoison ?? 0) + stacks;
 
+  recordSharedCombatMetric(
+    target, "leechingPoisonApplied", stacks
+  );
+
+  if (stacks > 0) {
+    recordSharedCombatMetric(
+      target, "leechingPoisonApplications", 1
+    );
+  }
+
   return stacks;
 }
 
@@ -64,6 +74,10 @@ function corruptedRabbitApplyCombatPoison(
   amount
 ) {
   const bonus = boss.nextCombatPoisonBonus ?? 0;
+
+  recordSharedCombatMetric(
+    boss, "leechingPoisonBonusConsumed", bonus
+  );
 
   boss.nextCombatPoisonBonus = 0;
 
@@ -82,7 +96,19 @@ function corruptedRabbitRestoreSanity(boss, amount) {
 
   // Supports inherited healing restrictions
   // when used by the Corrupted Wolf.
-  if (boss.greed || boss.withering) return 0;
+  recordSharedCombatMetric(
+    boss, "leechHealingRequested",
+    Math.max(0, amount)
+  );
+
+  if (boss.greed || boss.withering) {
+    recordSharedCombatMetric(
+      boss, "leechHealingBlocked",
+      Math.max(0, amount)
+    );
+
+    return 0;
+  }
 
   const previousSanity = boss.sanity ?? 0;
   const maxSanity = boss.maxSanity ?? 600;
@@ -97,7 +123,23 @@ function corruptedRabbitRestoreSanity(boss, amount) {
     previousSanity + healing
   );
 
-  return boss.sanity - previousSanity;
+  const actualHealing = boss.sanity - previousSanity;
+
+  recordSharedCombatMetric(
+    boss, "leechHealingReductionPrevented",
+    Math.max(0, amount - healing)
+  );
+
+  recordSharedCombatMetric(
+    boss, "leechHealingReceived", actualHealing
+  );
+
+  recordSharedCombatMetric(
+    boss, "leechOverhealing",
+    Math.max(0, healing - actualHealing)
+  );
+
+  return actualHealing;
 }
 
 
@@ -125,8 +167,10 @@ function resolveCorruptedLeechingPoison(boss, target) {
   }
 
   const previousSanity = target.sanity ?? 0;
+  const previousArmor = target.armor ?? 0;
 
-  corruptedRabbitDealDamage(target, stacks);
+  const attemptedDamage =
+    corruptedRabbitDealDamage(target, stacks);
 
   const actualDamage = Math.max(
     0,
@@ -140,6 +184,40 @@ function resolveCorruptedLeechingPoison(boss, target) {
 
   // Poison always loses half its stacks after ticking.
   target.leechingPoison = Math.floor(stacks / 2);
+
+  recordSharedCombatMetric(
+    target, "leechingPoisonTicks", 1
+  );
+
+  recordSharedCombatMetric(
+    target, "leechingPoisonBaseDamage", stacks
+  );
+
+  recordSharedCombatMetric(
+    target, "leechingPoisonAttemptedDamage",
+    attemptedDamage
+  );
+
+  recordSharedCombatMetric(
+    target, "leechingPoisonSanityDamage",
+    actualDamage
+  );
+
+  recordSharedCombatMetric(
+    target, "leechingPoisonArmorAbsorbed",
+    Math.max(0, previousArmor - (target.armor ?? 0))
+  );
+
+  recordSharedCombatMetric(
+    target, "leechingPoisonStacksDecayed",
+    stacks - target.leechingPoison
+  );
+
+  if (target.leechingPoison === 0) {
+    recordSharedCombatMetric(
+      target, "leechingPoisonExpirations", 1
+    );
+  }
 
   return {
     damage: actualDamage,
@@ -278,6 +356,10 @@ function corruptedRabbitParasiticEnergy(boss, target) {
 
   boss.nextCombatPoisonBonus =
     (boss.nextCombatPoisonBonus ?? 0) + 2;
+
+  recordSharedCombatMetric(
+    boss, "leechingPoisonBonusGenerated", 2
+  );
 }
 
 
@@ -293,6 +375,10 @@ function corruptedRabbitRavenousEssence(boss, target) {
 
   boss.nextCombatPoisonBonus =
     (boss.nextCombatPoisonBonus ?? 0) + 5;
+
+  recordSharedCombatMetric(
+    boss, "leechingPoisonBonusGenerated", 5
+  );
 }
 
 
@@ -315,5 +401,10 @@ const CorruptedRabbitEnergyAbilities = {
 // ==================================================
 
 function resetCorruptedRabbitTurnEffects(boss) {
+  recordSharedCombatMetric(
+    boss, "leechingPoisonBonusExpired",
+    boss.nextCombatPoisonBonus ?? 0
+  );
+
   boss.nextCombatPoisonBonus = 0;
 }

@@ -13,7 +13,19 @@ function corruptedBearDealDamage(target, amount) {
   return damage;
 }
 function corruptedBearApplyDecay(target, stacks) {
+  const decayBefore = target.decay ?? 0;
+
   target.decay = Math.max(0, target.decay ?? 0) + Math.max(0, Math.floor(stacks));
+
+  if (typeof recordSharedCombatMetric === "function") {
+    recordSharedCombatMetric(
+      target, "decayApplied", target.decay - decayBefore
+    );
+
+    recordSharedCombatMetric(
+      target, "decayApplicationEvents", 1
+    );
+  }
 }
 function corruptedBearRottingSwipe(boss, target) {
   const damage = corruptedBearDealDamage(target, 4);
@@ -78,7 +90,31 @@ const CorruptedBearAbilities = {
 
 // Call once at the end of the affected character's round. Decay never falls off.
 function resolveCorruptedDecay(target) {
-  return corruptedBearDealDamage(target, target.decay ?? 0);
+  const stacks = target.decay ?? 0;
+  const sanityBefore = target.sanity;
+  const armorBefore = target.armor ?? 0;
+
+  const damage = corruptedBearDealDamage(target, stacks);
+
+  if (stacks > 0 &&
+      typeof recordSharedCombatMetric === "function") {
+
+    recordSharedCombatMetric(target, "decayTicks", 1);
+    recordSharedCombatMetric(target, "decayBaseDamage", stacks);
+    recordSharedCombatMetric(target, "decayModifiedDamage", damage);
+
+    recordSharedCombatMetric(
+      target, "decaySanityDamage",
+      Math.max(0, sanityBefore - target.sanity)
+    );
+
+    recordSharedCombatMetric(
+      target, "decayArmorAbsorbed",
+      Math.max(0, armorBefore - (target.armor ?? 0))
+    );
+  }
+
+  return damage;
 }
 
 // ==================================================

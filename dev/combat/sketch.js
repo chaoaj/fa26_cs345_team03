@@ -6,7 +6,15 @@ const ENEMY_HEAL_THRESHOLD = 0.3;
 const MAX_BOARD = 4; // most cards you can have in the arena at once
 
 const START_HAND_SIZE = 7;
-const DEAL_DELAY = 15;
+// Opt-in acceleration for standalone combat testing.
+const SIMULATION_MODE =
+  new URLSearchParams(window.location.search)
+    .get("simulation") === "fast" &&
+  window.location.pathname.endsWith("/combat_testing.html") &&
+  !new URLSearchParams(window.location.search).has("runId") &&
+  !new URLSearchParams(window.location.search).has("encounterId");
+
+const DEAL_DELAY = SIMULATION_MODE ? 1 : 15;
 
 // Canvas size: same on every screen of the game
 const CANVAS_W = 1000, CANVAS_H = 650;
@@ -88,6 +96,7 @@ let activeBoss = null;
 let activeMinion = null;
 let enemyHandState = null;   // boss/minion persistent hand and piles (#41)
 let enemyRng = Math.random;  // injectable; ?seed=N makes enemy turns reproducible
+let playerEffectRng = Math.random;
 let playerRng = Math.random; // the player's own shuffles; seeded separately by ?seed=N
 let deckError = null;        // why the equipped deck was rejected, if it was
 let enemyAIContext = null;   // visible player history the enemy AI may use
@@ -96,6 +105,8 @@ let battleLog = [];
 let pathRunId = null;
 let pathEncounterId = null;
 let pathAdventureEffects = [];
+let pathBossBalance = null;
+let pathPreparedBossSanity = null;
 let pathMinionCorruption = null;
 let pathDeckSnapshot = null;
 let pathCombatResultSubmitted = false;
@@ -122,6 +133,11 @@ function setup() {
   playerRng = seedParam !== null && Number.isFinite(Number(seedParam))
     ? createSeededRandom(Number(seedParam) + 7919)
     : Math.random;
+  // Independent stream for probability-based player abilities.
+  playerEffectRng = seedParam !== null && Number.isFinite(Number(seedParam))
+    ? createSeededRandom(Number(seedParam) + 15838)
+    : Math.random;
+
   // Leaving the page (Run from Battle, Main Menu) invalidates queued enemy actions.
   window.addEventListener("pagehide", () => { combatActionToken++; });
   pathRunId = params.get("runId");
@@ -247,6 +263,11 @@ function setup() {
   } else {
     startBattle();
   }
+
+  // Fast simulations advance through the testing harness.
+  if (SIMULATION_MODE) {
+    noLoop();
+  }
 }
 
 // Restores the profile passed in the URL (?profile=id) so its class and deck load
@@ -277,6 +298,33 @@ function loadProfileFromUrl() {
       return rejectStaleAdventure();
     }
     pathDeckSnapshot = pending.deckSnapshot;
+
+    // Production balance is derived from the validated
+    // persisted adventure, never from URL overrides.
+    if (pathBossNodeId) {
+      pathBossBalance = getBossBalance(pending.bossId);
+
+      if (!pathBossBalance) {
+        return rejectStaleAdventure();
+      }
+
+      pathPreparedBossSanity = getPreparedBossSanity(
+        pending.bossId,
+        pending
+      );
+
+      const modifier = getBossClassModifier(
+        pending.bossId,
+        pending.classId
+      );
+
+      // Encounter-only effects must not be persisted
+      // into the adventure's preparation rewards.
+      pathAdventureEffects = [
+        ...pending.effects,
+        ...(modifier ? [modifier] : [])
+      ];
+    }
     const minionSpec = pathCombatEnemies[0];
     if (!pathBossNodeId) {
       const expectedMinion = getMinionDefinition &&
@@ -340,6 +388,13 @@ function isAdventureCombat() {
 }
 
 function getActiveClassId() {
+  if (SIMULATION_MODE &&
+      simulationClassOverride &&
+      !selectedProfile &&
+      !isAdventureCombat()) {
+    return simulationClassOverride;
+  }
+
   // Allow explicit class selection in standalone combat testing.
   // Never override the class of a saved profile or adventure.
   if (!selectedProfile && !isAdventureCombat()) {
@@ -367,7 +422,192 @@ function getPathAdventureMultiplier(attribute, effects = pathAdventureEffects) {
 }
 
 // Set everything up for a fresh battle (also used by Restart Battle)
+let simulationClassOverride = null;
+
+let simulationDeckOverride = null;
+
+function createExperimentalBearDeck() {
+  const starter = createStarterDeck("bear");
+
+  const combatCopies = {
+    swipe: 2,
+    bite: 2,
+    claw: 3,
+    bearHug: 2,
+    thickHide: 3,
+    charge: 2,
+    maul: 2,
+    roar: 2,
+    honeyFeast: 2
+  };
+
+  const combatCards = Object.entries(combatCopies)
+    .flatMap(([id, copies]) => Array(copies).fill(id));
+
+  const energyCards = starter.cards.filter(
+    id => Boolean(getEnergyCard(id))
+  );
+
+  const experimental = {
+    ...starter,
+    cards: [...combatCards, ...energyCards]
+  };
+
+  if (combatCards.length !== 20 ||
+      energyCards.length !== 20) {
+    throw new Error("Invalid experimental deck size");
+  }
+
+  const validation = validateFullDeck(experimental);
+
+  if (!validation.valid) {
+    throw new Error(validation.errors.join(" "));
+  }
+
+  const battleError = getBattleDeckError(experimental);
+
+  if (battleError) {
+    throw new Error(battleError);
+  }
+
+  return experimental;
+}
+
+let simulationBossSanityOverride = null;
+let simulationBossDamageScale = 1;
+
+function resetSimulationBattle(
+  classId, bossId, seed, minionId = null, corruption = null,
+  deckVariant = "original",
+  bossSanityOverride = null,
+  balanceModifiers = null
+) {
+  if (!SIMULATION_MODE ||
+      selectedProfile ||
+      isAdventureCombat() ||
+      tutorialMode ||
+      pathHandoffRejected) {
+    throw new Error("Simulation reset is not permitted");
+  }
+
+  if (!["bear", "owl", "bunny", "wolf"].includes(classId)) {
+    throw new Error("Invalid simulation class: " + classId);
+  }
+
+  const boss = BOSS_TESTING_BOSSES.find(b => b.id === bossId);
+
+  if (!boss || !Number.isSafeInteger(seed)) {
+    throw new Error("Invalid simulation boss or seed");
+  }
+
+  const minion = minionId
+    ? getMinionDefinition(minionId)
+    : null;
+
+  if (minionId && (
+      !minion ||
+      minion.bossId !== bossId ||
+      ![0.25, 0.5, 0.75].includes(corruption)
+  )) {
+    throw new Error("Invalid simulation minion configuration");
+  }
+
+  if (!["original", "bearExperimental"].includes(deckVariant)) {
+    throw new Error("Unknown simulation deck variant");
+  }
+
+  if (deckVariant === "bearExperimental" && classId !== "bear") {
+    throw new Error("Experimental deck requires Bear");
+  }
+
+  simulationDeckOverride = deckVariant === "bearExperimental"
+    ? createExperimentalBearDeck()
+    : null;
+
+  if (bossSanityOverride !== null && (
+      minionId ||
+      !Number.isSafeInteger(bossSanityOverride) ||
+      bossSanityOverride < 1 ||
+      bossSanityOverride > 100000
+  )) {
+    throw new Error("Invalid simulation boss sanity");
+  }
+
+  const modifiers = balanceModifiers ?? {};
+
+  if (typeof modifiers !== "object" ||
+      Array.isArray(modifiers) ||
+      Object.keys(modifiers).some(key =>
+        !["bossDamageScale", "playerEffects"].includes(key))) {
+    throw new Error("Invalid balance modifiers");
+  }
+
+  const damageScale = modifiers.bossDamageScale ?? 1;
+  const playerEffects = modifiers.playerEffects ?? [];
+
+  if (!Number.isFinite(damageScale) ||
+      damageScale < 0.1 || damageScale > 10 ||
+      (minionId && damageScale !== 1)) {
+    throw new Error("Invalid boss damage scale");
+  }
+
+  if (!Array.isArray(playerEffects) ||
+      playerEffects.some(effect =>
+        !effect ||
+        !ADVENTURE_EFFECT_ATTRIBUTES.includes(effect.attribute) ||
+        !Number.isFinite(effect.percentage) ||
+        effect.percentage < -90 ||
+        effect.percentage > 500)) {
+    throw new Error("Invalid player effects");
+  }
+
+  simulationBossDamageScale = damageScale;
+  pathAdventureEffects = playerEffects.map(effect => ({
+    ...effect
+  }));
+
+  simulationBossSanityOverride = bossSanityOverride;
+
+  simulationClassOverride = classId;
+
+  activeBoss = minion ? null : boss;
+  activeMinion = minion;
+  enemyHandState = null;
+
+  // Clear encounter-specific state before rebuilding combat.
+  pathMinionCorruption = null;
+  pathCombatEnemies = minion ? [{
+    id: minion.id,
+    name: minion.name,
+    bossId: minion.bossId,
+    maxSanity: 150,
+    damageMultiplier: corruption
+  }] : ["Enemy"];
+
+  bossIntroTimer = 0;
+
+  enemyRng = createSeededRandom(seed);
+  playerRng = createSeededRandom(seed + 7919);
+  playerEffectRng = createSeededRandom(seed + 15838);
+
+  pendingSimulationEnemyAction = null;
+  combatPaused = false;
+  shakeAmount = 0;
+  draggedFrom = null;
+  hoveredArenaCard = null;
+
+  startBattle();
+}
+
 function startBattle() {
+  if (typeof CombatTelemetry !== "undefined") {
+    CombatTelemetry.reset(
+      SIMULATION_MODE &&
+      new URLSearchParams(window.location.search)
+        .get("telemetry") === "true"
+    );
+  }
+  pendingSimulationEnemyAction = null;
   AchievementCombat.stop();
 
   pathCombatEnemyIndex = 0;
@@ -378,7 +618,29 @@ function startBattle() {
     enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
   } else if (activeBoss) {
     enemy = createBossEnemy(activeBoss);
-    bossIntroTimer = BOSS_INTRO_FRAMES; // announce the boss by name
+
+    if (pathBossNodeId &&
+        pathBossBalance &&
+        pathPreparedBossSanity !== null &&
+        !pathHandoffRejected) {
+      enemy.maxSanity = pathPreparedBossSanity;
+      enemy.sanity = pathPreparedBossSanity;
+
+      if ("displaySanity" in enemy) {
+        enemy.displaySanity = enemy.sanity;
+      }
+    }
+
+    if (SIMULATION_MODE &&
+        simulationBossSanityOverride !== null &&
+        !selectedProfile &&
+        !isAdventureCombat() &&
+        !tutorialMode &&
+        !pathHandoffRejected) {
+      enemy.maxSanity = simulationBossSanityOverride;
+      enemy.sanity = simulationBossSanityOverride;
+    }
+    bossIntroTimer = SIMULATION_MODE ? 0 : BOSS_INTRO_FRAMES; // announce the boss by name
   } else {
     enemy = createPathCombatEnemy(pathCombatEnemies[pathCombatEnemyIndex]);
   }
@@ -390,6 +652,18 @@ function startBattle() {
     // Every minion effect aimed at the player is scaled once at its source.
     player.incomingEffectScale = enemy.effectScale;
   }
+  if (player && pathBossNodeId &&
+      pathBossBalance && !pathHandoffRejected) {
+    player.bossIncomingDamageScale =
+      pathBossBalance.damageScale;
+  }
+
+  if (SIMULATION_MODE && player && activeBoss &&
+      !selectedProfile && !isAdventureCombat() &&
+      !tutorialMode && !pathHandoffRejected) {
+    player.bossIncomingDamageScale = simulationBossDamageScale;
+  }
+
   enemyAIContext = {
     playerClassId: activeClassId,
     playerDamageHistory: [],
@@ -398,7 +672,8 @@ function startBattle() {
     playerArmorSeen: 0,
     playerArmorCount: 0
   };
-  if (player && (pathCombatNodeId || pathBossNodeId)) {
+  if (player && (pathCombatNodeId || pathBossNodeId ||
+      (SIMULATION_MODE && pathAdventureEffects.length > 0))) {
     const baseSanity = player.maxSanity ?? MAX_SANITY;
     player.maxSanity = Math.max(
       1,
@@ -588,6 +863,20 @@ function makeCard (name, type, data) {
 }
 
 function getBattleDeck() {
+  if (SIMULATION_MODE &&
+      simulationDeckOverride &&
+      activeClassId === "bear" &&
+      !selectedProfile &&
+      !isAdventureCombat() &&
+      !tutorialMode &&
+      !pathHandoffRejected &&
+      !pathDeckSnapshot) {
+    return {
+      ...simulationDeckOverride,
+      cards: [...simulationDeckOverride.cards]
+    };
+  }
+
   if (tutorialMode) {
     // reversed, because cards are drawn from the END of the deck (deck.pop())
     return { classId: "bear", cards: [...TUTORIAL_DECK].reverse() };
@@ -697,6 +986,25 @@ function dealCards() {
   if (cardsToDeal <= 0) {
     return;
   }
+
+  // Deal all pending cards in one frame during simulation.
+  // Preserve the existing draw order and phase transition.
+  if (SIMULATION_MODE) {
+    while (cardsToDeal > 0) {
+      drawCard();
+      cardsToDeal--;
+    }
+
+    dealTimer = DEAL_DELAY;
+
+    if (combatPhase === "dealing" ||
+        combatPhase === "roundEnd") {
+      setPhase("playerAction");
+    }
+
+    return;
+  }
+
   dealTimer--;
   if (dealTimer <= 0) {
     drawCard();
@@ -724,6 +1032,52 @@ function shakeScreen(amount) {
   shakeAmount = max(shakeAmount, amount);
 }
 
+// Advance combat without rendering the graphical interface.
+let pendingSimulationEnemyAction = null;
+
+function updateSimulationFrame() {
+  if (pendingSimulationEnemyAction) {
+    const action = pendingSimulationEnemyAction;
+    pendingSimulationEnemyAction = null;
+    action();
+  }
+
+  enemy.update();
+
+  dealCards();
+
+  deckPile.count = deck.length;
+  discardPile.count = discard.length;
+
+  for (const card of board) {
+    card.update();
+  }
+
+  playerSanity.update();
+
+  for (const card of hand) {
+    if (card !== draggedCard && card !== selectedCard) {
+      card.update();
+    }
+  }
+
+  // Preserve animation callbacks and their execution order.
+  for (let step = 0; step < 120 && effects.length; step++) {
+    for (const e of effects) {
+      if (!e.done) e.update();
+    }
+    effects = effects.filter((e) => !e.done);
+  }
+
+  if (selectedCard && selectedCard !== draggedCard) {
+    selectedCard.update();
+  }
+
+  if (draggedCard) {
+    draggedCard.update();
+  }
+}
+
 function draw() {
   if (pathHandoffRejected) return; // redirecting away from a stale encounter
   // Boss music is reserved for actual boss encounters.
@@ -737,6 +1091,12 @@ function draw() {
 
   // Do not advance combat while Settings is open.
   if (CombatSettings.drawPaused()) return;
+
+  if (SIMULATION_MODE) {
+    updateSimulationFrame();
+    return;
+  }
+
 
   push(); // everything until the matching pop() can shake
   if (shakeAmount > 0.5) {
@@ -815,11 +1175,22 @@ function draw() {
   drawCostBadges();
   drawDiscardPanel();
 
-  for (const e of effects) {
-    e.update();
-    e.draw();
+  if (SIMULATION_MODE) {
+    // Preserve update callbacks and their ordering.
+    // Advance effects without rendering intermediate frames.
+    for (let step = 0; step < 120 && effects.length; step++) {
+      for (const e of effects) {
+        if (!e.done) e.update();
+      }
+      effects = effects.filter((e) => !e.done);
+    }
+  } else {
+    for (const e of effects) {
+      e.update();
+      e.draw();
+    }
+    effects = effects.filter((e) => !e.done);
   }
-  effects = effects.filter((e) => !e.done);
   pop();
 
   AchievementNotifications.draw();
@@ -940,6 +1311,7 @@ function syncPlayerBar() {
 // tutorial. Same rules as boss attacks: Roar and Unbreakable add together,
 // then Bear Hug / Protective subtract, then Armor; Counter Claw strikes back.
 function hitPlayer(amount) {
+  const incomingDamage = amount;
   const percentage =
     Math.round(((enemy.nextAttackMultiplier ?? 1) - 1) * 100) +
     Math.round(((player.damageReductionMultiplier ?? 1) - 1) * 100);
@@ -952,6 +1324,20 @@ function hitPlayer(amount) {
   const armorBefore = player.armor ?? 0;
 
   dealBearDamage(player, Math.max(0, amount));
+
+  recordSharedCombatMetric(player, "hitDamageAttempted", incomingDamage);
+  recordSharedCombatMetric(
+    player, "hitDamagePrevented",
+    Math.max(0, incomingDamage - Math.max(0, amount))
+  );
+  recordSharedCombatMetric(
+    player, "hitSanityDamage",
+    Math.max(0, sanityBefore - player.sanity)
+  );
+  recordSharedCombatMetric(
+    player, "hitArmorAbsorbed",
+    Math.max(0, armorBefore - (player.armor ?? 0))
+  );
 
   if (player.sanity < sanityBefore) {
     SoundEffects.damage();
@@ -974,6 +1360,12 @@ function getBunnyContext(card) {
   if (card.data.overcharge && cost === 0) {
     overcharge = player.energy;
     player.energy = 0;
+
+    if (typeof CombatTelemetry !== "undefined" &&
+        CombatTelemetry.isActive()) {
+      CombatTelemetry.add("player.energyOvercharged", overcharge);
+      CombatTelemetry.add("player.overchargeActivations");
+    }
   }
 
   return {combo, overcharge};
@@ -983,12 +1375,34 @@ function resolveBossIncomingAttack(damage) {
   if (!activeBoss || !activeBoss.receiveAttack || damage <= 0) {
     if (activeBoss && activeBoss.canReceiveDirectAttack &&
         !activeBoss.canReceiveDirectAttack(enemy)) {
+
+      if (damage > 0) {
+        recordSharedCombatMetric(
+          enemy, "flightAttacksAvoided", 1
+        );
+
+        recordSharedCombatMetric(
+          enemy, "flightDamagePrevented", damage
+        );
+      }
+
       return 0;
     }
     return damage;
   }
 
   const result = activeBoss.receiveAttack(enemy, player, damage);
+
+  if (damage > 0 && result?.avoidedByFlight) {
+    recordSharedCombatMetric(
+      enemy, "flightAttacksAvoided", 1
+    );
+
+    recordSharedCombatMetric(
+      enemy, "flightDamagePrevented", damage
+    );
+  }
+
   if (typeof result === "number") {
     return result;
   }
@@ -1030,6 +1444,11 @@ function useCardAbility(card) {
   if (activeClassId === "bunny") {
     ability(player, enemy, getBunnyContext(card));
     player.combo = (player.combo ?? 0) + 1;
+
+    recordSharedCombatMetric(player, "comboGenerated", 1);
+    recordSharedCombatMetric(player, "comboFromCombatCards", 1);
+  } else if (activeClassId === "wolf") {
+    ability(player, enemy, { rng: playerEffectRng });
   } else {
     ability(player, enemy);
   }
@@ -1088,6 +1507,46 @@ function useCardAbility(card) {
   }
   syncPlayerBar();
 
+  if (typeof CombatTelemetry !== "undefined" &&
+      CombatTelemetry.isActive()) {
+
+    const resolvedDamage =
+      Math.max(0, sanityBefore - enemy.sanity);
+
+    const armorAbsorbed =
+      Math.max(0, enemyArmorBefore - (enemy.armor ?? 0));
+
+    const healing =
+      Math.max(0, player.sanity - playerSanityBefore);
+
+    const armorGenerated =
+      Math.max(0, (player.armor ?? 0) - playerArmorBefore);
+
+    const mitigation =
+      Math.max(0, preMitigationDamage - resolvedDamage);
+
+    CombatTelemetry.add(
+      "player.combatCardsResolved", 1
+    );
+
+    CombatTelemetry.add(
+      "enemy.resolvedCardSanityDamage", resolvedDamage
+    );
+
+    CombatTelemetry.add(
+      "enemy.additionalBossMitigation", mitigation
+    );
+
+    CombatTelemetry.recordAbility(card.data.id, {
+      resolvedDamage,
+      preMitigationDamage,
+      armorAbsorbed,
+      healing,
+      armorGenerated,
+      additionalBossMitigation: mitigation
+    });
+  }
+
   return {
     preMitigationDamage,
     sanityDamage: Math.max(0, sanityBefore - enemy.sanity),
@@ -1099,13 +1558,31 @@ function addNextBleedBonus() {
   const bonus = player.nextBleedBonus ?? 0;
   if (bonus <= 0) return;
   enemy.bleed = (enemy.bleed ?? 0) + bonus;
+
+  recordSharedCombatMetric(enemy, "bleedApplied", bonus);
+  recordSharedCombatMetric(enemy, "bonusBleedApplied", bonus);
+
   player.nextBleedBonus = 0;
 }
 
 function addNextPoisonBonus() {
   const bonus = player.nextPoisonBonus ?? 0;
   if (bonus <= 0) return;
-  enemy.poison = (enemy.poison ?? 0) + bonus;
+  const poisonBefore = enemy.poison ?? 0;
+
+  enemy.poison = poisonBefore + bonus;
+
+  recordSharedCombatMetric(enemy, "poisonApplied", bonus);
+  recordSharedCombatMetric(enemy, "bonusPoisonApplied", bonus);
+  recordSharedCombatMetric(enemy, "poisonApplicationEvents", 1);
+
+  if (poisonBefore > 0 && !enemy.poisonAddedThisRound) {
+    recordSharedCombatMetric(enemy, "poisonRefreshEvents", 1);
+    recordSharedCombatMetric(
+      enemy, "poisonStacksRefreshed", poisonBefore
+    );
+  }
+
   enemy.poisonAddedThisRound = true;
   player.nextPoisonBonus = 0;
 }
@@ -1129,6 +1606,23 @@ function performAttack(actor) {
     }
     player.nextCombatCostReduction = 0; // the discount is used by this card
     actor.paidCost = cost;
+
+    if (typeof CombatTelemetry !== "undefined" &&
+        CombatTelemetry.isActive()) {
+
+      const printed = actor.data.energyCost ?? 1;
+
+      CombatTelemetry.add("player.energySpent", cost);
+      CombatTelemetry.add("player.printedCombatCost", printed);
+      CombatTelemetry.add(
+        "player.energySavedByDiscounts",
+        Math.max(0, printed - cost)
+      );
+
+      if (cost === 0) {
+        CombatTelemetry.add("player.freeCombatCards");
+      }
+    }
   }
   busy = true;
 
@@ -1151,7 +1645,27 @@ function performAttack(actor) {
         )) && AchievementCombat.beginAction();
 
       try {
+        const energyBeforeResolution = player.energy;
+
         const resolution = useCardAbility(actor);
+
+        if (typeof CombatTelemetry !== "undefined" &&
+            CombatTelemetry.isActive()) {
+
+          const additionalSpent = Math.max(
+            0, energyBeforeResolution - player.energy
+          );
+
+          CombatTelemetry.recordAbility(
+            "cost:" + actor.data.id, {
+              printedCost: actor.data.energyCost ?? 1,
+              effectiveCost: achievementEffectiveCost,
+              additionalEnergySpent: additionalSpent,
+              totalEnergySpent:
+                achievementEffectiveCost + additionalSpent
+            }
+          );
+        }
 
         if (trackAchievement) {
           AchievementCombat.cardResolved({
@@ -1294,20 +1808,70 @@ function startEnemyTurn() {
       performAttack(enemy);
     }
   };
+  if (SIMULATION_MODE) {
+    pendingSimulationEnemyAction = act;
+    return;
+  }
+
   setTimeout(act, 700); // pause so the enemy's action does not land on top of the player's
 }
 
 // Boss and minion turn: the strategic AI (bossAI.js) chooses legal cards
 // from the persistent hand; the shared handlers resolve them.
 function performBossTurn() {
+  recordSharedCombatMetric(enemy, "turnsStarted", 1);
   if (activeBoss.definition.combatRules.energyResetsEachTurn) {
+    recordSharedCombatMetric(
+      enemy, "energyExpired", enemy.energy ?? 0
+    );
+
     enemy.energy = 0; // no ordinary carried energy
   }
   if (activeBoss.beginTurn) {
     const playerBefore = player.sanity;
     const enemyBefore = enemy.sanity;
 
+    const energyBeforeBeginTurn = enemy.energy ?? 0;
+    const deferredBefore = enemy.nextTurnEnergy ?? 0;
+
     activeBoss.beginTurn(enemy, player);
+
+    const deferredAfter = enemy.nextTurnEnergy ?? 0;
+
+    recordSharedCombatMetric(
+      enemy, "deferredEnergyReleased",
+      Math.max(0, deferredBefore - deferredAfter)
+    );
+
+    recordSharedCombatMetric(
+      enemy, "deferredEnergyScheduled",
+      Math.max(0, deferredAfter - deferredBefore)
+    );
+
+    recordSharedCombatMetric(
+      enemy, "beginTurnEnergyGenerated",
+      Math.max(0, (enemy.energy ?? 0) - energyBeforeBeginTurn)
+    );
+
+    recordSharedCombatMetric(
+      enemy, "beginTurnEnergyConsumed",
+      Math.max(0, energyBeforeBeginTurn - (enemy.energy ?? 0))
+    );
+
+    recordSharedCombatMetric(
+      player, "bossBeginTurnSanityDamage",
+      Math.max(0, playerBefore - player.sanity)
+    );
+
+    recordSharedCombatMetric(
+      enemy, "beginTurnSanityDamage",
+      Math.max(0, enemyBefore - enemy.sanity)
+    );
+
+    recordSharedCombatMetric(
+      enemy, "beginTurnHealing",
+      Math.max(0, enemy.sanity - enemyBefore)
+    );
 
     if (
       player.sanity < playerBefore ||
@@ -1338,6 +1902,80 @@ function performBossTurn() {
     isTerminal: () => actionToken !== combatActionToken ||
       Boolean(gameOverMessage) || player.sanity <= 0 || enemy.sanity <= 0,
     onAction: action => {
+      if (action.type === "energy" ||
+          action.type === "combat") {
+
+        const deferredBefore =
+          action.bossBefore.nextTurnEnergy ?? 0;
+
+        const deferredAfter =
+          enemy.nextTurnEnergy ?? 0;
+
+        recordSharedCombatMetric(
+          enemy, "deferredEnergyScheduled",
+          Math.max(0, deferredAfter - deferredBefore)
+        );
+
+        recordSharedCombatMetric(
+          enemy, "deferredEnergyCancelled",
+          Math.max(0, deferredBefore - deferredAfter)
+        );
+      }
+
+      if (action.type === "energy") {
+        recordSharedCombatMetric(enemy, "energyCardsPlayed", 1);
+
+        recordSharedCombatMetric(
+          enemy, "energyGenerated",
+          Math.max(0, action.energyGained ?? 0)
+        );
+
+        recordSharedCombatMetric(
+          enemy, "energyConsumedByEnergyCards",
+          Math.max(0, -(action.energyGained ?? 0))
+        );
+
+        recordSharedCombatMetric(
+          enemy, "additionalCardsDrawn", action.drawn ?? 0
+        );
+
+        if (typeof CombatTelemetry !== "undefined" &&
+            CombatTelemetry.isActive()) {
+
+          CombatTelemetry.recordAbility(
+            "enemy:" + activeBoss.id + ":energy:" + action.card.id,
+            {
+              energyGenerated: Math.max(0, action.energyGained ?? 0),
+              cardsDrawn: action.drawn ?? 0,
+              netHealing: Math.max(
+                0, enemy.sanity - action.bossBefore.sanity
+              ),
+              netPlayerDamage: Math.max(
+                0, action.playerBefore.sanity - player.sanity
+              )
+            }
+          );
+        }
+      }
+
+      if (action.type === "skip") {
+        recordSharedCombatMetric(enemy, "turnsSkipped", 1);
+
+        recordSharedCombatMetric(
+          enemy, "cardsDiscardedByAI", action.discarded ?? 0
+        );
+
+        if (action.reason === "held its attacks") {
+          recordSharedCombatMetric(enemy, "turnsHeld", 1);
+        }
+
+        if (action.reason === "no affordable attack") {
+          recordSharedCombatMetric(
+            enemy, "turnsWithoutAffordableAttack", 1
+          );
+        }
+      }
+
       if (action.type === "combat") {
         attacked = true;
         const before = action.playerBefore;
@@ -1346,12 +1984,87 @@ function performBossTurn() {
         // Fix an armor-piercing hit before it is logged, so the log shows
         // the damage the player really took.
         applyPiercingReduction(saved, Math.max(0, (before.sanity ?? 0) - (player.sanity ?? 0)));
+
+        recordSharedCombatMetric(player, "bossCombatCardsReceived", 1);
+
+        recordSharedCombatMetric(enemy, "combatCardsPlayed", 1);
+        recordSharedCombatMetric(enemy, "energySpent", action.cost ?? 0);
+
+        const postPaymentEnergy =
+          (action.bossBefore.energy ?? 0) - (action.cost ?? 0);
+
+        recordSharedCombatMetric(
+          enemy, "combatEffectEnergyGenerated",
+          Math.max(0, (enemy.energy ?? 0) - postPaymentEnergy)
+        );
+
+        recordSharedCombatMetric(
+          enemy, "combatEffectEnergyConsumed",
+          Math.max(0, postPaymentEnergy - (enemy.energy ?? 0))
+        );
+
+        if (action.lethalPlanned) {
+          recordSharedCombatMetric(enemy, "lethalPlansExecuted", 1);
+
+          if (player.sanity <= 0) {
+            recordSharedCombatMetric(enemy, "lethalPlansSucceeded", 1);
+          }
+        }
+
+        if (action.inherited) {
+          recordSharedCombatMetric(enemy, "inheritedAbilitiesResolved", 1);
+        }
+
+        const netDamage = Math.max(
+          0, action.playerBefore.sanity - player.sanity
+        );
+
+        const netHealing = Math.max(
+          0, enemy.sanity - action.bossBefore.sanity
+        );
+
+        const netSelfDamage = Math.max(
+          0, action.bossBefore.sanity - enemy.sanity
+        );
+
+        recordSharedCombatMetric(enemy, "cardNetDamageDealt", netDamage);
+        recordSharedCombatMetric(enemy, "cardNetHealing", netHealing);
+        recordSharedCombatMetric(enemy, "cardNetSelfDamage", netSelfDamage);
+
+        if (typeof CombatTelemetry !== "undefined" &&
+            CombatTelemetry.isActive()) {
+
+          CombatTelemetry.recordAbility(
+            "enemy:" + activeBoss.id + ":combat:" + action.card.id,
+            {
+              energySpent: action.cost ?? 0,
+              netDamage,
+              netHealing,
+              netSelfDamage,
+              inherited: action.inherited ? 1 : 0
+            }
+          );
+        }
+
+        recordSharedCombatMetric(
+          player, "bossCardNetSanityDamage",
+          Math.max(0, (before.sanity ?? 0) - player.sanity)
+        );
       }
       revealEnemyAction(action);
     }
   });
   if (actionToken !== combatActionToken) return;
   settleEnemyAttackModifiers(saved, attacked);
+
+  recordSharedCombatMetric(enemy, "turnsCompleted", 1);
+
+  if (attacked) {
+    recordSharedCombatMetric(enemy, "turnsWithCombat", 1);
+  } else {
+    recordSharedCombatMetric(enemy, "turnsWithoutCombat", 1);
+  }
+
   if (attacked && wasHit) triggerCounterClaw();
   syncPlayerBar();
   endTurn();
@@ -1392,11 +2105,40 @@ function applyPiercingReduction(saved, sanityLost) {
   const unusedReduction = Math.max(0, (player.armor ?? 0) - saved.armor);
   if (unusedReduction <= 0 || sanityLost <= 0 || player.sanity <= 0) return;
   const refund = Math.min(unusedReduction, sanityLost);
+  const sanityBeforeRefund = player.sanity;
+
   player.sanity = Math.min(player.maxSanity, player.sanity + refund);
   player.armor -= refund;
+
+  recordSharedCombatMetric(
+    player, "piercingReductionRefund",
+    Math.max(0, player.sanity - sanityBeforeRefund)
+  );
 }
 
 function settleEnemyAttackModifiers(saved, attacked) {
+  if (attacked) {
+    const unusedTemporaryArmor = Math.min(
+      saved.flatReduction,
+      Math.max(0, (player.armor ?? 0) - saved.armor)
+    );
+
+    recordSharedCombatMetric(
+      player, "bossFlatReductionAvailable",
+      saved.flatReduction
+    );
+
+    recordSharedCombatMetric(
+      player, "bossFlatReductionConsumed",
+      saved.flatReduction - unusedTemporaryArmor
+    );
+
+    recordSharedCombatMetric(
+      player, "bossNetArmorLost",
+      Math.max(0, saved.armor - (player.armor ?? 0))
+    );
+  }
+
   // Temporary Armor is used up first; whatever is left of it disappears.
   player.armor = Math.min(saved.armor, player.armor ?? 0);
   player.damageReductionMultiplier = saved.reductionMultiplier; // Unbreakable stays for the round
@@ -1414,10 +2156,25 @@ function triggerCounterClaw() {
   if (!player.counterReady || player.sanity <= 0 || enemy.sanity <= 0) return;
 
   player.counterReady = false;
-  const amount = resolveBossIncomingAttack(player.counterDamage ?? 20);
+  const counterRequested = player.counterDamage ?? 20;
+  const amount = resolveBossIncomingAttack(counterRequested);
   const before = enemy.sanity;
+  const armorBeforeCounter = enemy.armor ?? 0;
+
   dealBearDamage(enemy, amount);
   const dealt = before - enemy.sanity;
+
+  recordSharedCombatMetric(player, "counterClawActivations", 1);
+  recordSharedCombatMetric(enemy, "counterDamageAttempted", counterRequested);
+  recordSharedCombatMetric(enemy, "counterSanityDamage", dealt);
+  recordSharedCombatMetric(
+    enemy, "counterArmorAbsorbed",
+    Math.max(0, armorBeforeCounter - (enemy.armor ?? 0))
+  );
+  recordSharedCombatMetric(
+    enemy, "counterDamageMitigated",
+    Math.max(0, counterRequested - amount)
+  );
 
   logEvent("Counter Claw struck back for " + dealt, GOLD);
   if (dealt > 0) {
@@ -1525,9 +2282,22 @@ function tickBleed(target) {
   }
 
   const sanityBeforeBleed = target.sanity;
+  const armorBeforeBleed = target.armor ?? 0;
 
   dealBearDamage(target, stacks);
   target.bleed = stacks - 1;
+
+  recordSharedCombatMetric(target, "bleedTicks", 1);
+  recordSharedCombatMetric(target, "bleedDamageAttempted", stacks);
+  recordSharedCombatMetric(
+    target, "bleedSanityDamage",
+    Math.max(0, sanityBeforeBleed - target.sanity)
+  );
+  recordSharedCombatMetric(
+    target, "bleedArmorAbsorbed",
+    Math.max(0, armorBeforeBleed - (target.armor ?? 0))
+  );
+  recordSharedCombatMetric(target, "bleedStacksDecayed", 1);
 
   if (typeof emitAchievementEvent === "function") {
     emitAchievementEvent("bleedDamage", {
@@ -1561,7 +2331,47 @@ function endRound() {
     //    periodic damage is already scaled at its source.
     tickBleed(player);
     if (activeBoss && activeBoss.periodic) {
+      const energyBefore = enemy.energy ?? 0;
+      const deferredBefore = enemy.nextTurnEnergy ?? 0;
+      const playerSanityBefore = player.sanity;
+      const enemySanityBefore = enemy.sanity;
+
       activeBoss.periodic(enemy, player);
+
+      recordSharedCombatMetric(
+        enemy, "periodicEnergyGenerated",
+        Math.max(0, (enemy.energy ?? 0) - energyBefore)
+      );
+
+      recordSharedCombatMetric(
+        enemy, "periodicEnergyConsumed",
+        Math.max(0, energyBefore - (enemy.energy ?? 0))
+      );
+
+      recordSharedCombatMetric(
+        enemy, "deferredEnergyScheduled",
+        Math.max(0, (enemy.nextTurnEnergy ?? 0) - deferredBefore)
+      );
+
+      recordSharedCombatMetric(
+        enemy, "deferredEnergyCancelled",
+        Math.max(0, deferredBefore - (enemy.nextTurnEnergy ?? 0))
+      );
+
+      recordSharedCombatMetric(
+        enemy, "periodicNetDamageDealt",
+        Math.max(0, playerSanityBefore - player.sanity)
+      );
+
+      recordSharedCombatMetric(
+        enemy, "periodicNetHealing",
+        Math.max(0, enemy.sanity - enemySanityBefore)
+      );
+
+      recordSharedCombatMetric(
+        enemy, "periodicNetSelfDamage",
+        Math.max(0, enemySanityBefore - enemy.sanity)
+      );
     }
     if (player.sanity <= 0) {
       finishCombat("lost");
@@ -1574,21 +2384,90 @@ function endRound() {
       wolfEndRound(player);
     }
     if (activeBoss && activeBoss.endTurn) {
+      const energyBefore = enemy.energy ?? 0;
+      const deferredBefore = enemy.nextTurnEnergy ?? 0;
+
       activeBoss.endTurn(enemy, player);
+
+      recordSharedCombatMetric(
+        enemy, "endTurnEnergyGenerated",
+        Math.max(0, (enemy.energy ?? 0) - energyBefore)
+      );
+
+      recordSharedCombatMetric(
+        enemy, "endTurnEnergyRemoved",
+        Math.max(0, energyBefore - (enemy.energy ?? 0))
+      );
+
+      recordSharedCombatMetric(
+        enemy, "deferredEnergyScheduled",
+        Math.max(0, (enemy.nextTurnEnergy ?? 0) - deferredBefore)
+      );
+
+      recordSharedCombatMetric(
+        enemy, "deferredEnergyCancelled",
+        Math.max(0, deferredBefore - (enemy.nextTurnEnergy ?? 0))
+      );
     }
     if (activeBoss && activeBoss.beginPlayerTurn) {
       activeBoss.beginPlayerTurn(enemy, player);
     }
     if (enemyHandState) {
+      const retained = enemyHandState.hand.length;
+      const recycled = enemyHandState.discard.length;
+
       enemyHandEndRound(enemyHandState, enemyRng);
+
+      recordSharedCombatMetric(
+        enemy, "handRecycleEvents", 1
+      );
+
+      recordSharedCombatMetric(
+        enemy, "cardsRetained", retained
+      );
+
+      recordSharedCombatMetric(
+        enemy, "cardsRecycled", recycled
+      );
+
+      recordSharedCombatMetric(
+        enemy, "roundCardsDrawn",
+        enemyHandState.hand.length - retained
+      );
     }
 
     // 4. Energy does not carry over, for either side. The only exceptions are
     //    Reserve Energy (keep up to its amount) and Patient Energy (+1 next round).
     const carried = Math.min(player.energy ?? 0, player.carryEnergy ?? 0);
+
+    if (typeof CombatTelemetry !== "undefined" &&
+        CombatTelemetry.isActive()) {
+
+      const expired = Math.max(0, (player.energy ?? 0) - carried);
+      const scheduled = player.nextRoundEnergy ?? 0;
+      const generated = Math.min(MAX_ENERGY - carried, scheduled);
+
+      CombatTelemetry.add("player.energyExpired", expired);
+      CombatTelemetry.add("player.energyCarried", carried);
+      CombatTelemetry.add("player.deferredEnergyRequested", scheduled);
+      CombatTelemetry.add("player.deferredEnergyGenerated", generated);
+      CombatTelemetry.add(
+        "player.deferredEnergyOverflow",
+        Math.max(0, scheduled - generated)
+      );
+      CombatTelemetry.add("player.energyRoundResets");
+    }
+
     player.energy = Math.min(MAX_ENERGY, carried + (player.nextRoundEnergy ?? 0));
     player.carryEnergy = 0;
     player.nextRoundEnergy = 0;
+
+    recordSharedCombatMetric(
+      enemy, "energyExpired", enemy.energy ?? 0
+    );
+
+    recordSharedCombatMetric(enemy, "energyRoundResets", 1);
+
     enemy.energy = 0;
 
     // 5. Round-limited Bear effects: Unbreakable lasts one round, and an
@@ -1598,6 +2477,11 @@ function endRound() {
       if (player.damageReductionRounds === 0) {
         player.damageReductionMultiplier = 1;
       }
+    }
+    if (player.counterReady) {
+      recordSharedCombatMetric(
+        player, "counterClawExpiredUnused", 1
+      );
     }
     player.counterReady = false;
   } finally {
@@ -2529,6 +3413,14 @@ function applyEnergyEffect(effect) {
 
     case "nextPackmateDamage":
       player.packmateDamage = (player.packmateDamage ?? 0) + effect.amount;
+
+      recordSharedCombatMetric(
+        player, "packmateDamageGenerated", effect.amount
+      );
+
+      recordSharedCombatMetric(
+        player, "packmateDamageFromEnergy", effect.amount
+      );
       break;
 
     case "nextAttackPackmateChance":
@@ -2578,7 +3470,29 @@ function playEnergyCard(card) {
     try {
       // One resolution of the card: its Energy, then its secondary effect.
       const resolveEnergyCard = () => {
+        const energyBeforeGeneration = player.energy;
+
         player.energy = Math.min(player.energy + card.data.energyProvided, MAX_ENERGY);
+
+        if (typeof CombatTelemetry !== "undefined" &&
+            CombatTelemetry.isActive()) {
+
+          const requested = card.data.energyProvided;
+          const generated = player.energy - energyBeforeGeneration;
+          const overflow = Math.max(0, requested - generated);
+
+          CombatTelemetry.add("player.energyCardsPlayed");
+          CombatTelemetry.add("player.energyRequested", requested);
+          CombatTelemetry.add("player.energyGenerated", generated);
+          CombatTelemetry.add("player.energyOverflow", overflow);
+
+          CombatTelemetry.recordAbility("energy:" + card.data.id, {
+            energyRequested: requested,
+            energyGenerated: generated,
+            energyOverflow: overflow
+          });
+        }
+
         applyEnergyEffect(card.data.effect);
       };
 

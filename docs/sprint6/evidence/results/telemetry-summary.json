@@ -1,0 +1,1271 @@
+{
+  "expected": 11200,
+  "completed": 11200,
+  "baselineMatches": 11200,
+  "errors": [],
+  "failures": [],
+  "memory": [
+    {
+      "completed": 1,
+      "usedMB": 5.46435546875,
+      "totalMB": 10.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 30.166900634765625
+    },
+    {
+      "completed": 100,
+      "usedMB": 14.45009994506836,
+      "totalMB": 28,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 35.27733612060547
+    },
+    {
+      "completed": 200,
+      "usedMB": 15.43423080444336,
+      "totalMB": 29.75,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 58.98497009277344
+    },
+    {
+      "completed": 300,
+      "usedMB": 21.23245620727539,
+      "totalMB": 47,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 44.34893035888672
+    },
+    {
+      "completed": 400,
+      "usedMB": 25.75794219970703,
+      "totalMB": 48,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 61.18284606933594
+    },
+    {
+      "completed": 500,
+      "usedMB": 18.116008758544922,
+      "totalMB": 49.25,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 55.58689880371094
+    },
+    {
+      "completed": 600,
+      "usedMB": 23.716472625732422,
+      "totalMB": 50.25,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 50.31520080566406
+    },
+    {
+      "completed": 700,
+      "usedMB": 22.300582885742188,
+      "totalMB": 52,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 67.73882293701172
+    },
+    {
+      "completed": 800,
+      "usedMB": 31.513381958007812,
+      "totalMB": 53,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 70.86064910888672
+    },
+    {
+      "completed": 900,
+      "usedMB": 25.587509155273438,
+      "totalMB": 81.25,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 61.89202117919922
+    },
+    {
+      "completed": 1000,
+      "usedMB": 20.4732666015625,
+      "totalMB": 81.25,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 49.277923583984375
+    },
+    {
+      "completed": 1100,
+      "usedMB": 19.522197723388672,
+      "totalMB": 85,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 67.77704620361328
+    },
+    {
+      "completed": 1200,
+      "usedMB": 10.45498275756836,
+      "totalMB": 79.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 68.96563720703125
+    },
+    {
+      "completed": 1300,
+      "usedMB": 27.714996337890625,
+      "totalMB": 79.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 62.3466796875
+    },
+    {
+      "completed": 1400,
+      "usedMB": 19.226123809814453,
+      "totalMB": 79.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 70.56132507324219
+    },
+    {
+      "completed": 1500,
+      "usedMB": 27.372604370117188,
+      "totalMB": 80.25,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 71.21846771240234
+    },
+    {
+      "completed": 1600,
+      "usedMB": 19.58605194091797,
+      "totalMB": 80.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 78.21835327148438
+    },
+    {
+      "completed": 1700,
+      "usedMB": 13.647987365722656,
+      "totalMB": 80.75,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 53.283294677734375
+    },
+    {
+      "completed": 1800,
+      "usedMB": 17.537281036376953,
+      "totalMB": 80.75,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 74.66682434082031
+    },
+    {
+      "completed": 1900,
+      "usedMB": 35.17675018310547,
+      "totalMB": 79.75,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 61.583282470703125
+    },
+    {
+      "completed": 2000,
+      "usedMB": 24.72304916381836,
+      "totalMB": 79.75,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 78.10911560058594
+    },
+    {
+      "completed": 2100,
+      "usedMB": 38.878692626953125,
+      "totalMB": 79.75,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 81.76776885986328
+    },
+    {
+      "completed": 2200,
+      "usedMB": 30.26119613647461,
+      "totalMB": 80.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 73.41692352294922
+    },
+    {
+      "completed": 2300,
+      "usedMB": 38.699554443359375,
+      "totalMB": 80.75,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 87.84886169433594
+    },
+    {
+      "completed": 2400,
+      "usedMB": 39.92910385131836,
+      "totalMB": 80.75,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 89.09748840332031
+    },
+    {
+      "completed": 2500,
+      "usedMB": 13.958782196044922,
+      "totalMB": 81,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 101.76725006103516
+    },
+    {
+      "completed": 2600,
+      "usedMB": 34.073123931884766,
+      "totalMB": 81.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 85.8709487915039
+    },
+    {
+      "completed": 2700,
+      "usedMB": 26.120540618896484,
+      "totalMB": 82,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 90.60922241210938
+    },
+    {
+      "completed": 2800,
+      "usedMB": 29.91073989868164,
+      "totalMB": 82.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 97.19595336914062
+    },
+    {
+      "completed": 2900,
+      "usedMB": 39.33619689941406,
+      "totalMB": 83.25,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 97.8115463256836
+    },
+    {
+      "completed": 3000,
+      "usedMB": 37.12120819091797,
+      "totalMB": 83.25,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 106.42271423339844
+    },
+    {
+      "completed": 3100,
+      "usedMB": 34.81147003173828,
+      "totalMB": 83.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 84.69463348388672
+    },
+    {
+      "completed": 3200,
+      "usedMB": 32.772499084472656,
+      "totalMB": 84.25,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 89.13509368896484
+    },
+    {
+      "completed": 3300,
+      "usedMB": 38.97881317138672,
+      "totalMB": 84.25,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 93.80989837646484
+    },
+    {
+      "completed": 3400,
+      "usedMB": 38.05023956298828,
+      "totalMB": 84.25,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 106.0279541015625
+    },
+    {
+      "completed": 3500,
+      "usedMB": 16.977737426757812,
+      "totalMB": 84.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 120.95392608642578
+    },
+    {
+      "completed": 3600,
+      "usedMB": 35.41854476928711,
+      "totalMB": 84.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 128.00833892822266
+    },
+    {
+      "completed": 3700,
+      "usedMB": 36.646610260009766,
+      "totalMB": 84.75,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 83.30553436279297
+    },
+    {
+      "completed": 3800,
+      "usedMB": 37.00495529174805,
+      "totalMB": 85.25,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 111.95513916015625
+    },
+    {
+      "completed": 3900,
+      "usedMB": 50.83512496948242,
+      "totalMB": 101,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 105.50655364990234
+    },
+    {
+      "completed": 4000,
+      "usedMB": 49.40716552734375,
+      "totalMB": 101,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 111.62440490722656
+    },
+    {
+      "completed": 4100,
+      "usedMB": 42.72703170776367,
+      "totalMB": 101,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 122.9937973022461
+    },
+    {
+      "completed": 4200,
+      "usedMB": 41.05129623413086,
+      "totalMB": 101.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 129.81855010986328
+    },
+    {
+      "completed": 4300,
+      "usedMB": 56.26792907714844,
+      "totalMB": 102,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 103.90621185302734
+    },
+    {
+      "completed": 4400,
+      "usedMB": 24.443328857421875,
+      "totalMB": 100,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 115.61779022216797
+    },
+    {
+      "completed": 4500,
+      "usedMB": 43.31938934326172,
+      "totalMB": 100.25,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 118.99234771728516
+    },
+    {
+      "completed": 4600,
+      "usedMB": 36.10818862915039,
+      "totalMB": 100.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 136.59921264648438
+    },
+    {
+      "completed": 4700,
+      "usedMB": 27.241897583007812,
+      "totalMB": 100.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 107.78524780273438
+    },
+    {
+      "completed": 4800,
+      "usedMB": 35.332427978515625,
+      "totalMB": 87.75,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 121.03992462158203
+    },
+    {
+      "completed": 4900,
+      "usedMB": 26.98290252685547,
+      "totalMB": 87.75,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 127.58911895751953
+    },
+    {
+      "completed": 5000,
+      "usedMB": 35.53632736206055,
+      "totalMB": 87.75,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 107.7276840209961
+    },
+    {
+      "completed": 5100,
+      "usedMB": 38.06546401977539,
+      "totalMB": 88.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 134.57585906982422
+    },
+    {
+      "completed": 5200,
+      "usedMB": 42.01118087768555,
+      "totalMB": 89,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 136.39051818847656
+    },
+    {
+      "completed": 5300,
+      "usedMB": 29.249683380126953,
+      "totalMB": 89.5,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 109.10591125488281
+    },
+    {
+      "completed": 5400,
+      "usedMB": 33.10121154785156,
+      "totalMB": 89.84375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 126.01289367675781
+    },
+    {
+      "completed": 5500,
+      "usedMB": 29.048450469970703,
+      "totalMB": 90.09375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 144.822265625
+    },
+    {
+      "completed": 5600,
+      "usedMB": 35.043148040771484,
+      "totalMB": 91.09375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 159.3232879638672
+    },
+    {
+      "completed": 5700,
+      "usedMB": 31.26254653930664,
+      "totalMB": 91.84375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 116.1011962890625
+    },
+    {
+      "completed": 5800,
+      "usedMB": 29.23507308959961,
+      "totalMB": 91.84375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 138.92498779296875
+    },
+    {
+      "completed": 5900,
+      "usedMB": 32.459251403808594,
+      "totalMB": 91.84375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 130.29208374023438
+    },
+    {
+      "completed": 6000,
+      "usedMB": 48.620113372802734,
+      "totalMB": 93.09375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 136.24893951416016
+    },
+    {
+      "completed": 6100,
+      "usedMB": 24.777332305908203,
+      "totalMB": 93.09375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 144.06061553955078
+    },
+    {
+      "completed": 6200,
+      "usedMB": 34.6169319152832,
+      "totalMB": 93.34375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 119.1993408203125
+    },
+    {
+      "completed": 6300,
+      "usedMB": 44.14936828613281,
+      "totalMB": 93.34375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 136.25861358642578
+    },
+    {
+      "completed": 6400,
+      "usedMB": 31.025981903076172,
+      "totalMB": 93.34375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 162.51590728759766
+    },
+    {
+      "completed": 6500,
+      "usedMB": 45.86647033691406,
+      "totalMB": 95.09375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 153.48342895507812
+    },
+    {
+      "completed": 6600,
+      "usedMB": 34.706298828125,
+      "totalMB": 95.09375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 168.4738540649414
+    },
+    {
+      "completed": 6700,
+      "usedMB": 33.68584060668945,
+      "totalMB": 95.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 132.95355987548828
+    },
+    {
+      "completed": 6800,
+      "usedMB": 31.28412628173828,
+      "totalMB": 95.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 149.07097625732422
+    },
+    {
+      "completed": 6900,
+      "usedMB": 40.83642578125,
+      "totalMB": 95.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 164.6458282470703
+    },
+    {
+      "completed": 7000,
+      "usedMB": 27.658283233642578,
+      "totalMB": 95.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 169.1845932006836
+    },
+    {
+      "completed": 7100,
+      "usedMB": 36.627166748046875,
+      "totalMB": 95.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 137.09732055664062
+    },
+    {
+      "completed": 7200,
+      "usedMB": 43.00068283081055,
+      "totalMB": 95.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 154.6857452392578
+    },
+    {
+      "completed": 7300,
+      "usedMB": 33.321353912353516,
+      "totalMB": 95.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 168.72266387939453
+    },
+    {
+      "completed": 7400,
+      "usedMB": 33.05643844604492,
+      "totalMB": 95.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 184.5212173461914
+    },
+    {
+      "completed": 7500,
+      "usedMB": 38.45859909057617,
+      "totalMB": 96.09375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 156.78153228759766
+    },
+    {
+      "completed": 7600,
+      "usedMB": 42.44062042236328,
+      "totalMB": 96.34375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 158.0780258178711
+    },
+    {
+      "completed": 7700,
+      "usedMB": 46.11848831176758,
+      "totalMB": 96.34375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 149.25652313232422
+    },
+    {
+      "completed": 7800,
+      "usedMB": 46.59374237060547,
+      "totalMB": 96.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 158.80853271484375
+    },
+    {
+      "completed": 7900,
+      "usedMB": 49.31276321411133,
+      "totalMB": 96.84375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 166.1965560913086
+    },
+    {
+      "completed": 8000,
+      "usedMB": 41.3284912109375,
+      "totalMB": 97.84375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 141.02425384521484
+    },
+    {
+      "completed": 8100,
+      "usedMB": 53.37171936035156,
+      "totalMB": 100.34375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 155.84861755371094
+    },
+    {
+      "completed": 8200,
+      "usedMB": 29.623897552490234,
+      "totalMB": 100.34375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 146.79912567138672
+    },
+    {
+      "completed": 8300,
+      "usedMB": 45.43342590332031,
+      "totalMB": 100.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 177.99739837646484
+    },
+    {
+      "completed": 8400,
+      "usedMB": 41.77110290527344,
+      "totalMB": 100.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 175.45819854736328
+    },
+    {
+      "completed": 8500,
+      "usedMB": 33.05215072631836,
+      "totalMB": 101.09375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 187.7527847290039
+    },
+    {
+      "completed": 8600,
+      "usedMB": 51.76286697387695,
+      "totalMB": 101.84375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 200.8388900756836
+    },
+    {
+      "completed": 8700,
+      "usedMB": 42.670780181884766,
+      "totalMB": 102.09375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 159.55188751220703
+    },
+    {
+      "completed": 8800,
+      "usedMB": 53.73664093017578,
+      "totalMB": 103.84375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 166.6377410888672
+    },
+    {
+      "completed": 8900,
+      "usedMB": 51.160133361816406,
+      "totalMB": 103.84375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 182.34994506835938
+    },
+    {
+      "completed": 9000,
+      "usedMB": 42.77798080444336,
+      "totalMB": 103.84375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 157.04778289794922
+    },
+    {
+      "completed": 9100,
+      "usedMB": 39.09556579589844,
+      "totalMB": 103.84375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 175.332763671875
+    },
+    {
+      "completed": 9200,
+      "usedMB": 51.96003341674805,
+      "totalMB": 103.34375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 196.4586944580078
+    },
+    {
+      "completed": 9300,
+      "usedMB": 54.050437927246094,
+      "totalMB": 103.34375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 191.64563751220703
+    },
+    {
+      "completed": 9400,
+      "usedMB": 51.266868591308594,
+      "totalMB": 103.34375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 180.0145263671875
+    },
+    {
+      "completed": 9500,
+      "usedMB": 46.71024703979492,
+      "totalMB": 103.34375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 190.42884063720703
+    },
+    {
+      "completed": 9600,
+      "usedMB": 32.59038162231445,
+      "totalMB": 103.34375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 194.59628295898438
+    },
+    {
+      "completed": 9700,
+      "usedMB": 40.376007080078125,
+      "totalMB": 103.34375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 171.33345794677734
+    },
+    {
+      "completed": 9800,
+      "usedMB": 49.987281799316406,
+      "totalMB": 103.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 202.64198303222656
+    },
+    {
+      "completed": 9900,
+      "usedMB": 37.27356719970703,
+      "totalMB": 103.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 207.3178482055664
+    },
+    {
+      "completed": 10000,
+      "usedMB": 48.67473602294922,
+      "totalMB": 103.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 215.29924774169922
+    },
+    {
+      "completed": 10100,
+      "usedMB": 35.33440399169922,
+      "totalMB": 103.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 219.46609497070312
+    },
+    {
+      "completed": 10200,
+      "usedMB": 45.95870590209961,
+      "totalMB": 103.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 233.15276336669922
+    },
+    {
+      "completed": 10300,
+      "usedMB": 33.434059143066406,
+      "totalMB": 104.09375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 260.3954391479492
+    },
+    {
+      "completed": 10400,
+      "usedMB": 49.68320846557617,
+      "totalMB": 105.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 271.9087905883789
+    },
+    {
+      "completed": 10500,
+      "usedMB": 56.47539138793945,
+      "totalMB": 105.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 265.95409393310547
+    },
+    {
+      "completed": 10600,
+      "usedMB": 49.4581413269043,
+      "totalMB": 106.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 279.37862396240234
+    },
+    {
+      "completed": 10700,
+      "usedMB": 55.92780685424805,
+      "totalMB": 106.84375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 311.47508239746094
+    },
+    {
+      "completed": 10800,
+      "usedMB": 52.21113586425781,
+      "totalMB": 107.59375,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 206.80117797851562
+    },
+    {
+      "completed": 10900,
+      "usedMB": 36.94458770751953,
+      "totalMB": 108,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 211.715576171875
+    },
+    {
+      "completed": 11000,
+      "usedMB": 49.3132438659668,
+      "totalMB": 108,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 212.29206085205078
+    },
+    {
+      "completed": 11100,
+      "usedMB": 51.62602996826172,
+      "totalMB": 108.25,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 226.47441864013672
+    },
+    {
+      "completed": 11200,
+      "usedMB": 60.326908111572266,
+      "totalMB": 108.25,
+      "iframeReportedHeapMB": 9.5367431640625,
+      "nodeHeapMB": 253.29326629638672
+    }
+  ],
+  "reproducibility": [
+    {
+      "identity": "[\"bear\",\"corruptedBear\",null,null,300000]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedBear\",\"hollowclaw\",0.25,300000]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedBear\",\"hollowclaw\",0.5,300000]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedBear\",\"hollowclaw\",0.75,300000]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedOwl\",null,null,300001]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedOwl\",\"duskwatch\",0.25,300001]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedOwl\",\"duskwatch\",0.5,300001]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedOwl\",\"duskwatch\",0.75,300001]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedDeer\",null,null,300002]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedDeer\",\"witheredFawn\",0.25,300002]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedDeer\",\"witheredFawn\",0.5,300002]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedDeer\",\"witheredFawn\",0.75,300002]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedSpikyBeast\",null,null,300003]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedSpikyBeast\",\"thornback\",0.25,300003]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedSpikyBeast\",\"thornback\",0.5,300003]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedSpikyBeast\",\"thornback\",0.75,300003]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedBird\",null,null,300004]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedBird\",\"blightedSongbird\",0.25,300004]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedBird\",\"blightedSongbird\",0.5,300004]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedBird\",\"blightedSongbird\",0.75,300004]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedRabbit\",null,null,300005]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedRabbit\",\"shadowfoot\",0.25,300005]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedRabbit\",\"shadowfoot\",0.5,300005]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedRabbit\",\"shadowfoot\",0.75,300005]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedWolf\",null,null,300006]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedWolf\",\"duskfang\",0.25,300006]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedWolf\",\"duskfang\",0.5,300006]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bear\",\"corruptedWolf\",\"duskfang\",0.75,300006]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedBear\",null,null,300007]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedBear\",\"hollowclaw\",0.25,300007]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedBear\",\"hollowclaw\",0.5,300007]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedBear\",\"hollowclaw\",0.75,300007]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedOwl\",null,null,300008]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedOwl\",\"duskwatch\",0.25,300008]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedOwl\",\"duskwatch\",0.5,300008]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedOwl\",\"duskwatch\",0.75,300008]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedDeer\",null,null,300009]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedDeer\",\"witheredFawn\",0.25,300009]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedDeer\",\"witheredFawn\",0.5,300009]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedDeer\",\"witheredFawn\",0.75,300009]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedSpikyBeast\",null,null,300010]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedSpikyBeast\",\"thornback\",0.25,300010]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedSpikyBeast\",\"thornback\",0.5,300010]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedSpikyBeast\",\"thornback\",0.75,300010]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedBird\",null,null,300011]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedBird\",\"blightedSongbird\",0.25,300011]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedBird\",\"blightedSongbird\",0.5,300011]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedBird\",\"blightedSongbird\",0.75,300011]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedRabbit\",null,null,300012]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedRabbit\",\"shadowfoot\",0.25,300012]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedRabbit\",\"shadowfoot\",0.5,300012]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedRabbit\",\"shadowfoot\",0.75,300012]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedWolf\",null,null,300013]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedWolf\",\"duskfang\",0.25,300013]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedWolf\",\"duskfang\",0.5,300013]",
+      "identical": true
+    },
+    {
+      "identity": "[\"owl\",\"corruptedWolf\",\"duskfang\",0.75,300013]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedBear\",null,null,300014]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedBear\",\"hollowclaw\",0.25,300014]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedBear\",\"hollowclaw\",0.5,300014]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedBear\",\"hollowclaw\",0.75,300014]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedOwl\",null,null,300015]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedOwl\",\"duskwatch\",0.25,300015]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedOwl\",\"duskwatch\",0.5,300015]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedOwl\",\"duskwatch\",0.75,300015]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedDeer\",null,null,300016]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedDeer\",\"witheredFawn\",0.25,300016]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedDeer\",\"witheredFawn\",0.5,300016]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedDeer\",\"witheredFawn\",0.75,300016]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedSpikyBeast\",null,null,300017]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedSpikyBeast\",\"thornback\",0.25,300017]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedSpikyBeast\",\"thornback\",0.5,300017]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedSpikyBeast\",\"thornback\",0.75,300017]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedBird\",null,null,300018]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedBird\",\"blightedSongbird\",0.25,300018]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedBird\",\"blightedSongbird\",0.5,300018]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedBird\",\"blightedSongbird\",0.75,300018]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedRabbit\",null,null,300019]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedRabbit\",\"shadowfoot\",0.25,300019]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedRabbit\",\"shadowfoot\",0.5,300019]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedRabbit\",\"shadowfoot\",0.75,300019]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedWolf\",null,null,300020]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedWolf\",\"duskfang\",0.25,300020]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedWolf\",\"duskfang\",0.5,300020]",
+      "identical": true
+    },
+    {
+      "identity": "[\"bunny\",\"corruptedWolf\",\"duskfang\",0.75,300020]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedBear\",null,null,300021]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedBear\",\"hollowclaw\",0.25,300021]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedBear\",\"hollowclaw\",0.5,300021]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedBear\",\"hollowclaw\",0.75,300021]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedOwl\",null,null,300022]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedOwl\",\"duskwatch\",0.25,300022]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedOwl\",\"duskwatch\",0.5,300022]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedOwl\",\"duskwatch\",0.75,300022]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedDeer\",null,null,300023]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedDeer\",\"witheredFawn\",0.25,300023]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedDeer\",\"witheredFawn\",0.5,300023]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedDeer\",\"witheredFawn\",0.75,300023]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedSpikyBeast\",null,null,300024]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedSpikyBeast\",\"thornback\",0.25,300024]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedSpikyBeast\",\"thornback\",0.5,300024]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedSpikyBeast\",\"thornback\",0.75,300024]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedBird\",null,null,300025]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedBird\",\"blightedSongbird\",0.25,300025]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedBird\",\"blightedSongbird\",0.5,300025]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedBird\",\"blightedSongbird\",0.75,300025]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedRabbit\",null,null,300026]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedRabbit\",\"shadowfoot\",0.25,300026]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedRabbit\",\"shadowfoot\",0.5,300026]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedRabbit\",\"shadowfoot\",0.75,300026]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedWolf\",null,null,300027]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedWolf\",\"duskfang\",0.25,300027]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedWolf\",\"duskfang\",0.5,300027]",
+      "identical": true
+    },
+    {
+      "identity": "[\"wolf\",\"corruptedWolf\",\"duskfang\",0.75,300027]",
+      "identical": true
+    }
+  ],
+  "outcomes": {
+    "wins": 10174,
+    "losses": 1026,
+    "incomplete": 0
+  },
+  "benchmarkSeconds": 204.908375791,
+  "performance": {
+    "count": 11199,
+    "average": 17.97361050638447,
+    "median": 11.546916000006604,
+    "p95": 57.24254099999962,
+    "min": 2.2695829999865964,
+    "max": 213.27745799999684
+  },
+  "aggregation": {
+    "groups": 165,
+    "counters": 340,
+    "abilities": 265
+  },
+  "passed": true,
+  "totalSeconds": 208.50743037499998
+}

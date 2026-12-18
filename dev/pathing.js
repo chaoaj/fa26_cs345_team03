@@ -454,8 +454,10 @@ function pathGenerateEvent(categoryRandom, attributeRandom) {
     category,
     attribute,
     attributeLabel:PATH_ATTRIBUTE_LABELS[attribute],
-    buffMagnitude:category === "ordinary" ? 100 : 200,
-    curseMagnitude:-25,
+    buffMagnitude:category === "ordinary"
+      ? ADVENTURE_BALANCE.preparation.ordinaryBlessing
+      : ADVENTURE_BALANCE.preparation.dangerousBlessing,
+    curseMagnitude:ADVENTURE_BALANCE.preparation.curse,
     status:"open",
     resolved:false,
     outcome:null
